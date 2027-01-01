@@ -4,7 +4,7 @@ use chrono::{Local, TimeZone};
 use serde::{Deserialize, Serialize};
 
 use super::{Ergebnis, Speicher};
-use crate::spiel::{Modus, Partie, Status, Teil};
+use crate::spiel::{Modus, Partie, Status, Stoss, Teil};
 use crate::statistik::gleicher_spieler;
 
 const FORMAT: &str = "bk-scoreboard";
@@ -28,8 +28,15 @@ fn pruefen(p: &Partie) -> bool {
     let u_plausibel =
         p.uebertrag.is_none_or(|u| u.punkte.abs() <= 999 && (0..=999).contains(&u.minus));
     let teil_passt = p.teil == Teil::Ganz || p.modus == Modus::ZweiMal50;
-    !p.id.is_empty()
-        && !p.id.contains(char::is_whitespace)
+    let id_gueltig = |id: &str| !id.is_empty() && !id.contains(char::is_whitespace);
+    // Nur eine aus zwei Hälften vereinte Partie nennt eine Quelle, nämlich die erste Hälfte.
+    let quellen_passen = match p.quellen.as_slice() {
+        [] => true,
+        [q] => id_gueltig(q) && *q != p.id && p.modus == Modus::ZweiMal50 && p.teil == Teil::Ganz,
+        _ => false,
+    };
+    id_gueltig(&p.id)
+        && quellen_passen
         && uebertrag_passt
         && werte_passen
         && u_plausibel
@@ -45,6 +52,27 @@ pub struct ImportBericht {
     pub zusammengefuehrt: usize,
 }
 
+/// Ob `b` nachweislich eine Hälfte der vereinten Partie `ganz` ist. Nur dann darf der Import sie
+/// ersetzen: Den IDs in einer fremden Datei allein ist nicht zu trauen.
+fn ist_haelfte(b: &Partie, ganz: &Partie) -> bool {
+    let werte = |s: &[Stoss]| s.iter().map(|s| s.wert).collect::<Vec<_>>();
+    let Some((erste, zweite)) = ganz.stoesse.split_at_checked(50) else { return false };
+    let stoesse_passen = match b.teil {
+        Teil::Eins => ganz.quellen.contains(&b.id) && werte(&b.stoesse) == werte(erste),
+        Teil::Zwei => {
+            b.id == ganz.id
+                && werte(&b.stoesse) == werte(zweite)
+                && b.uebertrag
+                    .is_some_and(|u| u.punkte == erste.iter().map(|s| s.wert).sum::<i32>())
+        }
+        Teil::Ganz => false,
+    };
+    !ganz.quellen.is_empty()
+        && b.status != Status::Offen
+        && gleicher_spieler(b, ganz)
+        && stoesse_passen
+}
+
 pub fn importieren(db: &mut dyn Speicher, json: &str) -> Ergebnis<ImportBericht> {
     let datei: Datei =
         serde_json::from_str(json).map_err(|e| format!("Datei ist kein BK-Export: {e}"))?;
@@ -58,28 +86,27 @@ pub fn importieren(db: &mut dyn Speicher, json: &str) -> Ergebnis<ImportBericht>
     let mut bericht = ImportBericht::default();
     let (mut weg, mut dazu) = (Vec::new(), Vec::<Partie>::new());
     for p in datei.partien {
-        let bekannt = bestand.iter().position(|b| b.id == p.id || b.quellen.contains(&p.id));
-        // Eine anderswo zusammengeführte Partie ersetzt die hier gespeicherten Hälften.
-        let vervollstaendigt = !p.quellen.is_empty()
-            && bekannt.is_none_or(|i| bestand[i].id == p.id && bestand[i].quellen.is_empty());
-        if bekannt.is_some() && !vervollstaendigt {
+        let bekannt = bestand.iter().find(|b| b.id == p.id || b.quellen.contains(&p.id));
+        // Eine anderswo vereinte Partie ersetzt die hier gespeicherten Hälften.
+        if bekannt.is_some_and(|b| !ist_haelfte(b, &p)) {
             bericht.bekannt += 1;
             continue;
         }
-        let haelften: Vec<String> = bestand
-            .iter()
-            .filter(|b| b.id == p.id || p.quellen.contains(&b.id))
-            .map(|b| b.id.clone())
-            .collect();
+        let haelften: Vec<String> =
+            bestand.iter().filter(|b| ist_haelfte(b, &p)).map(|b| b.id.clone()).collect();
+        if haelften.is_empty() {
+            bericht.neu += 1;
+        } else {
+            bericht.zusammengefuehrt += 1;
+        }
         bestand.retain(|b| !haelften.contains(&b.id));
         dazu.retain(|b| !haelften.contains(&b.id));
         weg.extend(haelften);
         bestand.push(p.clone());
         dazu.push(p);
-        bericht.neu += 1;
     }
     db.ersetzen(&weg, &dazu)?;
-    bericht.zusammengefuehrt = zusammenfuehren(db)?;
+    bericht.zusammengefuehrt += zusammenfuehren(db)?;
     Ok(bericht)
 }
 
@@ -226,6 +253,50 @@ mod tests {
         db.ersetzen(&[], &[eins, zwei, doppelt]).unwrap();
         assert_eq!(zusammenfuehren(&mut db).unwrap(), 0);
         assert_eq!(db.alle().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn import_loescht_keine_fremden_partien() {
+        // Vereinte Partie, deren Quelle auf beliebige lokale Partien zeigt
+        let (eins, zwei) = haelften();
+        let mut db = Sqlite::im_speicher().unwrap();
+        db.ersetzen(&[], &[eins.clone(), zwei.clone()]).unwrap();
+        zusammenfuehren(&mut db).unwrap();
+        let ganz = db.alle().unwrap().remove(0);
+
+        let mut anderer = eins.clone();
+        anderer.name = "B".into();
+        let mut offen = eins.clone();
+        offen.status = Status::Offen;
+        let mut andere_stoesse = eins.clone();
+        andere_stoesse.stoesse[7].wert = 5;
+        let mut hundert = crate::spiel::tests::original();
+        hundert.id = eins.id.clone();
+        hundert.status = Status::Beendet;
+        for opfer in [anderer, offen, andere_stoesse, hundert] {
+            let mut db = Sqlite::im_speicher().unwrap();
+            db.sichern(&opfer).unwrap();
+            importieren(&mut db, &als_json(std::slice::from_ref(&ganz)).unwrap()).unwrap();
+            assert!(db.alle().unwrap().contains(&opfer));
+        }
+        // Gleiche ID wie eine laufende zweite Hälfte: bleibt unangetastet.
+        let mut laufend = zwei;
+        laufend.status = Status::Offen;
+        let mut db = Sqlite::im_speicher().unwrap();
+        db.sichern(&laufend).unwrap();
+        importieren(&mut db, &als_json(std::slice::from_ref(&ganz)).unwrap()).unwrap();
+        assert_eq!(db.alle().unwrap(), [laufend]);
+
+        // Unzulässige Quellenangaben werden ganz abgelehnt.
+        for quellen in [vec!["a".into(), "b".into()], vec![String::new()], vec![ganz.id.clone()]] {
+            let mut p = ganz.clone();
+            p.quellen = quellen;
+            assert!(importieren(&mut db, &als_json(&[p]).unwrap()).is_err());
+        }
+        let mut p = crate::spiel::tests::original();
+        p.status = Status::Beendet;
+        p.quellen = vec!["a".into()];
+        assert!(importieren(&mut db, &als_json(&[p]).unwrap()).is_err());
     }
 
     #[test]

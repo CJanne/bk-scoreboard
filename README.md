@@ -189,7 +189,8 @@ In der Rangliste (Startmenü, `4`):
 | `9` | JSON-Datei importieren |
 
 Ein Import ergänzt nur fehlende Partien. Dieselbe Datei kann mehrfach importiert werden, ohne dass etwas
-doppelt erscheint.
+doppelt erscheint. Ersetzt werden höchstens zwei einzelne Hälften durch genau die 2-x-50-Partie, aus der sie
+stammen.
 
 > **Browser-Version:** Die Partien liegen im Speicher des Browsers. Wer die Browserdaten löscht, löscht auch
 > die Partien. Bitte regelmäßig mit `7` exportieren.
