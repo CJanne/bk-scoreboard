@@ -1,13 +1,12 @@
 //! Startmenü, Spielerwahl und Übertrag.
 
-use eframe::egui::{
-    self, Align2, Color32, FontId, Painter, Rect, Shape, Stroke, TextEdit, Ui, pos2, vec2,
-};
+use eframe::egui::{self, Align2, FontId, Rect, TextEdit, Ui, pos2, vec2};
 
+use super::kegelbild;
 use super::tastenfeld::{self, Belegung};
 use super::{
-    FELD, GELB, KREIDE, KREIDE_BLASS, ROT, TINTE, TUCH_DUNKEL, TUCH_HELL, einheit, fuss_abtrennen,
-    hochkant, knopf, knopfreihe, kopf, rahmen, rund, schrift, zahl,
+    FELD, GELB, KREIDE, ROT, TINTE, einheit, fuss_abtrennen, hochkant, knopf, knopfreihe, kopf,
+    rahmen, rund, schrift, zahl,
 };
 use crate::app::{JE_SEITE, Taste};
 use crate::einstellungen::Einstellungen;
@@ -18,7 +17,13 @@ fn zeile(r: Rect, i: usize, h: f32, abstand: f32) -> Rect {
     Rect::from_min_size(pos2(r.left(), r.top() + (h + abstand) * i as f32), vec2(r.width(), h))
 }
 
-pub fn start(ui: &Ui, aus: &mut Vec<Taste>, offen: Option<&Partie>) {
+pub fn start(
+    ui: &Ui,
+    aus: &mut Vec<Taste>,
+    offen: Option<&Partie>,
+    szene: usize,
+    animation: Option<f64>,
+) {
     let p = ui.painter();
     let u = einheit(p);
     let r = kopf(p, "", "BK-Scoreboard");
@@ -52,30 +57,7 @@ pub fn start(ui: &Ui, aus: &mut Vec<Taste>, offen: Option<&Partie>) {
         pos2(links.right() + u * 6.0, links.top()),
         r.max - vec2(u * 2.0, u * 4.0),
     );
-    kegelbild(p, bild);
-}
-
-/// Die fünf Kegel in Grundstellung mit Stoßball und beiden Treibbällen.
-fn kegelbild(p: &Painter, r: Rect) {
-    let u = einheit(p);
-    p.rect_filled(r, rund(p) * 1.5, TUCH_HELL);
-    rahmen(p, r, u * 1.1, TUCH_DUNKEL);
-    let c = r.center() - vec2(0.0, r.height() * 0.08);
-    let d = r.width().min(r.height()) * 0.2;
-    let ecken = [vec2(0.0, -d), vec2(d, 0.0), vec2(0.0, d), vec2(-d, 0.0)].map(|v| c + v);
-    p.add(Shape::closed_line(ecken.to_vec(), Stroke::new(u * 0.25, KREIDE_BLASS)));
-    for k in ecken.into_iter().chain([c]) {
-        p.circle_filled(k + vec2(u * 0.5, u * 0.7), u * 2.3, Color32::from_black_alpha(70));
-        p.circle_filled(k, u * 2.2, FELD);
-        p.circle_filled(k, u * 0.9, ROT);
-    }
-    let baelle = [(vec2(-1.55, 1.75), ROT), (vec2(-0.1, 2.0), FELD), (vec2(1.5, -1.5), GELB)];
-    for (o, farbe) in baelle {
-        let b = c + o * d;
-        p.circle_filled(b + vec2(u * 0.8, u * 1.1), u * 4.3, Color32::from_black_alpha(80));
-        p.circle_filled(b, u * 4.2, farbe);
-        p.circle_filled(b - vec2(u * 1.3, u * 1.4), u * 0.9, Color32::from_white_alpha(150));
-    }
+    kegelbild::zeichnen(p, bild, szene, animation);
 }
 
 pub fn tischwahl(ui: &Ui, aus: &mut Vec<Taste>) {
@@ -264,6 +246,7 @@ pub fn einstellungen(
     e: Einstellungen,
     feld: usize,
     vorschau_seit: Option<f64>,
+    szene: usize,
 ) {
     let p = ui.painter();
     let u = einheit(p);
@@ -282,13 +265,16 @@ pub fn einstellungen(
     let links = Rect::from_min_size(r.min, vec2(breite, r.height()));
     let sekunden = |ms: u32| format!("{} s", komma(f64::from(ms) / 1000.0, 1));
     let anzahl = if e.blinken == 0 { "aus".to_owned() } else { format!("{} x", e.blinken) };
+    let animation =
+        if e.animation_s == 0 { "aus".to_owned() } else { format!("nach {} s", e.animation_s) };
     let zeilen = [
         ("Stoß blinkt", anzahl),
         ("Dauer je Blinken", sekunden(e.blink_ms)),
         ("Tastenfeld auf dem Bildschirm", e.tastenfeld.name().to_owned()),
+        ("Animation im Startmenü", animation),
     ];
     for (i, (name, wert)) in zeilen.iter().enumerate() {
-        let z = zeile(links.translate(vec2(0.0, u * 3.0)), i, u * 14.0, u * 2.5);
+        let z = zeile(links.translate(vec2(0.0, u * 3.0)), i, u * 12.0, u * 2.0);
         p.rect_filled(z, rund(p), FELD);
         if ui.interact(z, ui.scope_id().with(("einstellung", i)), egui::Sense::click()).clicked() {
             aus.push(Taste::Feld(i));
@@ -303,10 +289,11 @@ pub fn einstellungen(
     }
     let text = match (feld, e.blinken) {
         (2, _) => "auto: erscheint auf Telefonen und Tablets von selbst".to_owned(),
+        (3, _) => "Läuft einmal, wenn im Startmenü so lange nichts geschieht".to_owned(),
         (_, 0) => "Der nächste Stoß kann sofort eingegeben werden.".to_owned(),
         _ => format!("Nächster Stoß möglich nach {}", sekunden(e.sperre_ms())),
     };
-    let o = pos2(links.left(), links.top() + u * 55.0);
+    let o = pos2(links.left(), links.top() + u * 62.0);
     schrift(p, o, Align2::LEFT_CENTER, &text, u * 4.4, links.width(), KREIDE, false);
 
     let bild = if hoch {
@@ -316,6 +303,11 @@ pub fn einstellungen(
         let b = r.width() * 0.28;
         Rect::from_min_size(pos2(r.right() - b - u * 4.0, r.top() + u * 3.0), vec2(b, u * 42.0))
     };
+    if feld == 3 {
+        let seit = vorschau_seit.map(|ab| ui.input(|i| i.time) - ab);
+        kegelbild::zeichnen(p, bild, szene, seit);
+        return;
+    }
     let ziffer = if e.sichtbar(vorschau_seit, ui.input(|i| i.time)) { "4" } else { "" };
     super::feld(p, bild, ziffer, "Vorschau", TINTE);
 }

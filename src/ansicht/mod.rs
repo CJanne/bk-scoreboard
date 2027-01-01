@@ -1,6 +1,7 @@
 //! Zeichnen der Bildschirme. Jede Schaltfläche liefert dieselbe `Taste` wie der Num-Block.
 
 mod ergebnis;
+mod kegelbild;
 mod menue;
 mod spielfeld;
 mod statistik;
@@ -362,7 +363,13 @@ pub fn zeichnen(app: &mut App, ui: &mut Ui) -> Vec<Taste> {
         Ansicht::NeuerSpieler { name, verein, feld, .. } => {
             menue::neuer_spieler(ui, &mut aus, name, verein, feld);
         }
-        Ansicht::Start => menue::start(ui, &mut aus, app.offene()),
+        Ansicht::Start => menue::start(
+            ui,
+            &mut aus,
+            app.offene(),
+            app.szene,
+            app.animation_seit(ui.input(|i| i.time)),
+        ),
         Ansicht::TischWahl => menue::tischwahl(ui, &mut aus),
         Ansicht::SpielerWahl { modus, teil, seite } => {
             let liste = crate::statistik::bekannte_spieler(&app.partien);
@@ -383,7 +390,7 @@ pub fn zeichnen(app: &mut App, ui: &mut Ui) -> Vec<Taste> {
             spielfeld::zeichnen(ui, &mut aus, s, e, pad);
         }
         Ansicht::Einstellungen { feld, vorschau_seit } => {
-            menue::einstellungen(ui, &mut aus, e, *feld, *vorschau_seit);
+            menue::einstellungen(ui, &mut aus, e, *feld, *vorschau_seit, app.szene);
         }
         Ansicht::Ergebnis { .. } | Ansicht::Rangliste { .. } | Ansicht::Spieler(_) => {
             statistik_oder_ergebnis(app, ui, &mut aus);

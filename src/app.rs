@@ -150,6 +150,10 @@ pub struct App {
     waechter: crate::vollbild::Waechter,
     touch: bool,
     letzte_zeit: f64,
+    /// Seit wann das Startmenü zu sehen ist
+    start_seit: Option<f64>,
+    /// Welcher Stoß im Startmenü gezeigt wird
+    pub szene: usize,
     rest_ms: f64,
 }
 
@@ -174,6 +178,8 @@ impl App {
             waechter: Default::default(),
             touch: plattform::touchgeraet(),
             letzte_zeit: 0.0,
+            start_seit: None,
+            szene: 0,
             rest_ms: 0.0,
         };
         app.neu_laden();
@@ -646,10 +652,11 @@ impl App {
         t: Taste,
     ) -> Ansicht {
         let mut e = self.einstellungen;
+        let vorher = feld;
         match t.richtung() {
             Taste::Hoch => feld = feld.saturating_sub(1),
-            Taste::Runter => feld = (feld + 1).min(2),
-            Taste::Feld(i) => feld = i.min(2),
+            Taste::Runter => feld = (feld + 1).min(3),
+            Taste::Feld(i) => feld = i.min(3),
             r @ (Taste::Links | Taste::Rechts) => {
                 let mehr = r == Taste::Rechts;
                 match (feld, mehr) {
@@ -657,6 +664,7 @@ impl App {
                     (0, false) => e.blinken = e.blinken.saturating_sub(1),
                     (1, true) => e.blink_ms += Einstellungen::SCHRITT_MS,
                     (1, false) => e.blink_ms -= Einstellungen::SCHRITT_MS,
+                    (3, _) => e.animation_stellen(mehr),
                     _ => {
                         let i = e.tastenfeld as usize + if mehr { 1 } else { 2 };
                         e.tastenfeld = Tastenfeld::ALLE[i % 3];
@@ -670,9 +678,17 @@ impl App {
                 }
                 vorschau_seit = Some(self.letzte_zeit);
             }
-            Taste::Enter => vorschau_seit = Some(self.letzte_zeit),
+            Taste::Enter => {
+                vorschau_seit = Some(self.letzte_zeit);
+                if feld == 3 {
+                    self.andere_szene(0); // der Reihe nach
+                }
+            }
             Taste::Menue | Taste::Ziffer(0) => return Ansicht::Start,
             _ => {}
+        }
+        if feld != vorher {
+            vorschau_seit = None;
         }
         Ansicht::Einstellungen { feld, vorschau_seit }
     }
@@ -738,14 +754,30 @@ impl App {
                 }
                 s.blinkt_seit
             }
-            Ansicht::Einstellungen { vorschau_seit, .. } => *vorschau_seit,
+            Ansicht::Einstellungen { feld, vorschau_seit } if *feld < 3 => *vorschau_seit,
             _ => None,
         };
+        if let Some(beginn) = self.animation_seit(zeit).filter(|s| *s < 0.0) {
+            ms = ms.min(-beginn * 1000.0);
+        }
         if let Some(wechsel) = self.einstellungen.bis_wechsel(seit, zeit) {
             ms = ms.min(wechsel);
         }
         // Etwas Zugabe, damit das Bild nicht knapp vor der Änderung entsteht
         ms as u64 + 15
+    }
+
+    /// Sekunden seit Beginn der Animation im Startmenü, negativ davor. Sie läuft
+    /// einmal je Besuch, damit sie weder ablenkt noch dauerhaft Rechenzeit kostet.
+    pub fn animation_seit(&self, zeit: f64) -> Option<f64> {
+        let warten = self.einstellungen.animation_s;
+        self.start_seit.filter(|_| warten > 0).map(|ab| zeit - ab - f64::from(warten))
+    }
+
+    /// Wählt je nach `zufall` eine andere als die zuletzt gezeigte Szene.
+    fn andere_szene(&mut self, zufall: usize) {
+        let n = crate::kegelspiel::SZENEN.len();
+        self.szene = (self.szene + 1 + zufall % (n - 1)) % n;
     }
 
     fn uhr(&mut self, zeit: f64) {
@@ -803,6 +835,12 @@ impl eframe::App for App {
         self.touch |= ctx.input(|i| i.any_touches());
         self.uhr(zeit);
         self.import_abholen();
+        if !matches!(self.ansicht, Ansicht::Start) {
+            self.start_seit = None;
+        } else if self.start_seit.is_none() {
+            self.start_seit = Some(zeit);
+            self.andere_szene(jetzt() as usize);
+        }
         if f11 && !cfg!(target_arch = "wasm32") {
             self.vollbild = !self.vollbild;
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.vollbild));
@@ -1124,6 +1162,27 @@ mod tests {
         }
         assert!((12..=18).contains(&bilder), "{bilder} Bilder");
         assert!(!a.einstellungen.blinkt(Some(ende - 10.0), zeit));
+    }
+
+    #[test]
+    fn animation_beginnt_nach_der_wartezeit_und_ist_abschaltbar() {
+        let (mut a, c) = app();
+        a.start_seit = Some(100.0);
+        assert_eq!(a.animation_seit(103.0), Some(-7.0));
+        assert_eq!(a.bis_aenderung(103.0, 0), 7_015);
+        assert_eq!(a.animation_seit(112.0), Some(2.0));
+        tippen(&mut a, &c, "62224"); // vierte Zeile, von 10 auf 5 Sekunden
+        assert_eq!(a.einstellungen.animation_s, 5);
+        tippen(&mut a, &c, "44");
+        assert_eq!(a.einstellungen.animation_s, 0);
+        assert_eq!(a.animation_seit(112.0), None);
+        tippen(&mut a, &c, "666666");
+        assert_eq!(a.einstellungen.animation_s, 60);
+        for zufall in 0..20 {
+            let vorher = a.szene;
+            a.andere_szene(zufall);
+            assert!(a.szene != vorher && a.szene < crate::kegelspiel::SZENEN.len());
+        }
     }
 
     #[test]

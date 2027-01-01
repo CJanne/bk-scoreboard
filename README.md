@@ -143,9 +143,14 @@ Vorschau abspielen. Änderungen werden sofort gespeichert.
 | Stoß blinkt | aus, 1- bis 9-mal | 3-mal |
 | Dauer je Blinken | 0,4 bis 2,0 Sekunden | 0,8 Sekunden |
 | Tastenfeld auf dem Bildschirm | auto, an, aus | auto |
+| Animation im Startmenü | aus, nach 5, 10, 20, 30 oder 60 Sekunden | nach 10 Sekunden |
 
 Anzahl mal Dauer ergibt die Zeit, nach der der nächste Stoß angenommen wird, im Standard 2,4 Sekunden. Bei
 „aus“ gibt es keine Wartezeit.
+
+Die Animation zeigt im Kegelbild des Startmenüs einen von acht zufällig gewählten Stößen, zum Beispiel einen
+Langball oder Eckball. Sie läuft einmal je Besuch des Startmenüs. Im Hochformat gibt es kein Kegelbild und
+damit keine Animation.
 
 ## Die Zähltafel lesen
 

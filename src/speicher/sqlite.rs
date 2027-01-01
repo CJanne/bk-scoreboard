@@ -148,14 +148,18 @@ impl Speicher for Sqlite {
                 .get(wert("tastenfeld", 0)? as usize)
                 .copied()
                 .unwrap_or_default(),
+            animation_s: wert("animation_s", e.animation_s)?,
         })
     }
 
     fn einstellungen_sichern(&mut self, e: Einstellungen) -> Ergebnis<()> {
         let tx = self.db.transaction().map_err(text)?;
-        for (name, wert) in
-            [("blinken", e.blinken), ("blink_ms", e.blink_ms), ("tastenfeld", e.tastenfeld as u32)]
-        {
+        for (name, wert) in [
+            ("blinken", e.blinken),
+            ("blink_ms", e.blink_ms),
+            ("tastenfeld", e.tastenfeld as u32),
+            ("animation_s", e.animation_s),
+        ] {
             tx.execute("INSERT OR REPLACE INTO einstellung VALUES (?1, ?2)", params![name, wert])
                 .map_err(text)?;
         }
@@ -298,7 +302,12 @@ mod tests {
     fn einstellungen_bleiben_und_alte_datenbank_wird_ergaenzt() {
         let pfad = std::env::temp_dir().join(format!("bk-{}.sqlite", uuid::Uuid::new_v4()));
         Connection::open(&pfad).unwrap().execute_batch(SCHEMA).unwrap(); // Stand v0.1.0
-        let neu = Einstellungen { blinken: 5, blink_ms: 1200, tastenfeld: Tastenfeld::Aus };
+        let neu = Einstellungen {
+            blinken: 5,
+            blink_ms: 1200,
+            tastenfeld: Tastenfeld::Aus,
+            animation_s: 30,
+        };
         {
             let mut db = Sqlite::oeffnen(&pfad).unwrap();
             assert_eq!(db.einstellungen().unwrap(), Einstellungen::default());

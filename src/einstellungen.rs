@@ -32,11 +32,13 @@ pub struct Einstellungen {
     /// Dauer eines Blinkens (einmal sichtbar, einmal dunkel)
     pub blink_ms: u32,
     pub tastenfeld: Tastenfeld,
+    /// Wartezeit im Startmenü bis zur Animation; 0 schaltet sie ab
+    pub animation_s: u32,
 }
 
 impl Default for Einstellungen {
     fn default() -> Self {
-        Self { blinken: 3, blink_ms: 800, tastenfeld: Tastenfeld::Auto }
+        Self { blinken: 3, blink_ms: 800, tastenfeld: Tastenfeld::Auto, animation_s: 10 }
     }
 }
 
@@ -52,8 +54,20 @@ impl Einstellungen {
         Self {
             blinken: self.blinken.min(Self::MAX_BLINKEN),
             blink_ms: self.blink_ms.clamp(Self::MIN_MS, Self::MAX_MS),
+            animation_s: self.animation_s.min(60),
             ..self
         }
+    }
+
+    pub fn animation_stellen(&mut self, mehr: bool) {
+        const STUFEN: [u32; 6] = [0, 5, 10, 20, 30, 60];
+        let jetzt = self.animation_s;
+        let neu = if mehr {
+            STUFEN.into_iter().find(|s| *s > jetzt)
+        } else {
+            STUFEN.into_iter().rev().find(|s| *s < jetzt)
+        };
+        self.animation_s = neu.unwrap_or(jetzt);
     }
 
     /// Zeit, in der es nach einer Eingabe blinkt und keine weitere Ziffer zählt.

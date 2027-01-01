@@ -4,6 +4,7 @@ mod ansicht;
 mod app;
 mod bericht;
 mod einstellungen;
+mod kegelspiel;
 mod plattform;
 mod speicher;
 mod spiel;
