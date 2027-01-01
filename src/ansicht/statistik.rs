@@ -1,8 +1,8 @@
-use eframe::egui::{Align2, Color32, Painter, Rect, Ui, pos2, vec2};
+use eframe::egui::{Align2, Color32, Painter, Rect, Sense, Ui, pos2, vec2};
 
 use super::{
     FELD, GELB, GRUEN, KREIDE, KREIDE_BLASS, Linie, ROT, TINTE, TINTE_BLASS, analyse, diagramm,
-    einheit, feld, knopf, kopf, rund, schrift,
+    einheit, feld, fuss_abtrennen, hochkant, knopfreihe, kopf, rund, schrift,
 };
 use crate::app::{SpielerListe, Taste};
 use crate::speicher::austausch::datum;
@@ -13,7 +13,15 @@ use crate::statistik::{SpielerStatistik, komma};
 type Spalte = (f32, Align2, &'static str);
 
 /// Zeichnet eine Tabelle, die der Auswahl folgt.
-fn tabelle(p: &Painter, r: Rect, spalten: &[Spalte], zeilen: &[Vec<String>], auswahl: usize) {
+fn tabelle(
+    ui: &Ui,
+    aus: &mut Vec<Taste>,
+    r: Rect,
+    spalten: &[Spalte],
+    zeilen: &[Vec<String>],
+    auswahl: usize,
+) {
+    let p = ui.painter();
     let u = einheit(p);
     let h = u * 6.0;
     let sichtbar = ((r.height() / h) as usize).saturating_sub(1).max(1);
@@ -34,6 +42,9 @@ fn tabelle(p: &Painter, r: Rect, spalten: &[Spalte], zeilen: &[Vec<String>], aus
             vec2(r.width(), h - u * 0.5),
         );
         p.rect_filled(z, rund(p) * 0.6, if n == auswahl { GELB } else { FELD });
+        if ui.interact(z, ui.scope_id().with(("zeile", n)), Sense::click()).clicked() {
+            aus.push(Taste::Feld(n));
+        }
         for (i, text) in zeile.iter().enumerate() {
             schreiben(z.center().y, i, text, TINTE, i <= 1);
         }
@@ -64,34 +75,11 @@ fn disziplinen(p: &Painter, r: Rect, modus: Modus) {
     }
 }
 
-fn fussleiste(ui: &Ui, aus: &mut Vec<Taste>, r: Rect, tasten: &[(&str, Taste, &str)]) {
-    let u = einheit(ui.painter());
-    // Breite nach Textlänge, damit alle Beschriftungen gleich groß bleiben
-    let gewicht = |k: &str, t: &str| (k.len() + t.chars().count()) as f32 + 4.0;
-    let summe: f32 = tasten.iter().map(|(k, _, t)| gewicht(k, t)).sum();
-    let nutz = r.width() - u * 1.2 * (tasten.len() as f32 - 1.0);
-    let mut x = r.left();
-    for (k, t, text) in tasten {
-        let b = nutz * gewicht(k, text) / summe;
-        knopf(
-            ui,
-            aus,
-            Rect::from_min_size(pos2(x, r.top()), vec2(b, r.height())),
-            (k, *t),
-            text,
-            true,
-        );
-        x += b + u * 1.2;
-    }
-}
-
-fn aufteilen(r: Rect, u: f32) -> (Rect, Rect, Rect) {
+fn aufteilen(p: &Painter, r: Rect, knoepfe: usize) -> (Rect, Rect, Rect) {
+    let u = einheit(p);
     let oben = Rect::from_min_size(r.min, vec2(r.width(), u * 6.0));
-    let fuss = Rect::from_min_max(pos2(r.left(), r.bottom() - u * 6.5), r.max);
-    let mitte = Rect::from_min_max(
-        pos2(r.left(), oben.bottom() + u * 1.5),
-        pos2(r.right(), fuss.top() - u * 1.5),
-    );
+    let rest = Rect::from_min_max(pos2(r.left(), oben.bottom() + u * 1.5), r.max);
+    let (mitte, fuss) = fuss_abtrennen(p, rest, knoepfe);
     (oben, mitte, fuss)
 }
 
@@ -104,7 +92,7 @@ pub fn rangliste(
 ) {
     let p = ui.painter();
     let u = einheit(p);
-    let (oben, mitte, fuss) = aufteilen(kopf(p, "Statistik", "Rangliste"), u);
+    let (oben, mitte, fuss) = aufteilen(p, kopf(p, "Statistik", "Rangliste"), 8);
     disziplinen(p, oben, modus);
     if liste.is_empty() {
         let text = format!("Noch keine gewertete Partie über {}", modus.name());
@@ -142,21 +130,34 @@ pub fn rangliste(
             (0.87, re, "Bestwert"),
             (1.0, re, "Ø Minus"),
         ];
-        tabelle(p, mitte, &spalten, &zeilen, auswahl);
+        if hochkant(p) {
+            // Zu schmal für alle Spalten: Platz, Spieler, GD und Bestwert
+            let wahl = |z: &Vec<String>| [0, 1, 3, 4].map(|i| z[i].clone()).to_vec();
+            let zeilen: Vec<_> = zeilen.iter().map(wahl).collect();
+            let spalten = [
+                (0.07, re, "Platz"),
+                (0.1, Align2::LEFT_CENTER, "Spieler"),
+                (0.8, re, "GD"),
+                (1.0, re, "Bestwert"),
+            ];
+            tabelle(ui, aus, mitte, &spalten, &zeilen, auswahl);
+        } else {
+            tabelle(ui, aus, mitte, &spalten, &zeilen, auswahl);
+        }
     }
-    fussleiste(
+    knopfreihe(
         ui,
         aus,
         fuss,
         &[
-            ("8", Taste::Hoch, "Auf"),
-            ("2", Taste::Runter, "Ab"),
-            ("6", Taste::Rechts, "Disziplin"),
-            ("Enter", Taste::Enter, "Öffnen"),
-            ("3", Taste::Ziffer(3), "CSV"),
-            ("7", Taste::Ziffer(7), "Export"),
-            ("9", Taste::Ziffer(9), "Import"),
-            ("/", Taste::Menue, "Zurück"),
+            ("8", Taste::Hoch, "Auf", true),
+            ("2", Taste::Runter, "Ab", true),
+            ("6", Taste::Rechts, "Disziplin", true),
+            ("Enter", Taste::Enter, "Öffnen", true),
+            ("3", Taste::Ziffer(3), "CSV", true),
+            ("7", Taste::Ziffer(7), "Export", true),
+            ("9", Taste::Ziffer(9), "Import", true),
+            ("/", Taste::Menue, "Zurück", true),
         ],
     );
 }
@@ -170,10 +171,21 @@ pub fn spieler(
 ) {
     let p = ui.painter();
     let u = einheit(p);
-    let (oben, mitte, fuss) = aufteilen(kopf(p, "Statistik", &titel(&l.name, &l.verein)), u);
+    let (oben, mitte, fuss) = aufteilen(p, kopf(p, "Statistik", &titel(&l.name, &l.verein)), 5);
     disziplinen(p, oben, l.modus);
-    let links = Rect::from_min_size(mitte.min, vec2(mitte.width() * 0.44, mitte.height()));
-    let rechts = Rect::from_min_max(pos2(links.right() + u * 2.5, mitte.top()), mitte.max);
+    let (links, rechts) = if hochkant(p) {
+        let y = mitte.top() + mitte.height() * 0.36;
+        (
+            Rect::from_min_max(mitte.min, pos2(mitte.right(), y)),
+            Rect::from_min_max(pos2(mitte.left(), y + u * 2.0), mitte.max),
+        )
+    } else {
+        let x = mitte.left() + mitte.width() * 0.44;
+        (
+            Rect::from_min_max(mitte.min, pos2(x, mitte.bottom())),
+            Rect::from_min_max(pos2(x + u * 2.5, mitte.top()), mitte.max),
+        )
+    };
     if partien.is_empty() {
         let text = format!("Keine Partie über {}", l.modus.name());
         schrift(
@@ -205,7 +217,7 @@ pub fn spieler(
             (0.66, Align2::RIGHT_CENTER, "Ergebnis"),
             (1.0, Align2::RIGHT_CENTER, ""),
         ];
-        tabelle(p, links, &spalten, &zeilen, l.auswahl);
+        tabelle(ui, aus, links, &spalten, &zeilen, l.auswahl);
     }
     if let Some(s) = werte {
         let b = rechts.width() / 4.0;
@@ -262,16 +274,16 @@ pub fn spieler(
         let reihe = Rect::from_min_max(pos2(rechts.left(), y + u * 2.5), rechts.max);
         analyse(p, reihe, &s.gesamt.spalten());
     }
-    fussleiste(
+    knopfreihe(
         ui,
         aus,
         fuss,
         &[
-            ("8", Taste::Hoch, "Auf"),
-            ("2", Taste::Runter, "Ab"),
-            ("6", Taste::Rechts, "Disziplin"),
-            ("Enter", Taste::Enter, "Partie öffnen"),
-            ("/", Taste::Menue, "Zurück"),
+            ("8", Taste::Hoch, "Auf", true),
+            ("2", Taste::Runter, "Ab", true),
+            ("6", Taste::Rechts, "Disziplin", true),
+            ("Enter", Taste::Enter, "Partie öffnen", true),
+            ("/", Taste::Menue, "Zurück", true),
         ],
     );
 }

@@ -1,6 +1,8 @@
 use super::{Ergebnis, Speicher};
+use crate::einstellungen::Einstellungen;
 use crate::spiel::Partie;
 
+const EINSTELLUNGEN: &str = "bk-scoreboard.einstellungen";
 const PRAEFIX: &str = "bk-scoreboard.partie.";
 
 pub struct Browser {
@@ -35,6 +37,21 @@ impl Speicher for Browser {
                 .map_err(|_| "Löschen im Browser-Speicher fehlgeschlagen".to_owned())?;
         }
         Ok(())
+    }
+
+    fn einstellungen(&self) -> Ergebnis<Einstellungen> {
+        let json = self
+            .ablage
+            .get_item(EINSTELLUNGEN)
+            .map_err(|_| "Browser-Speicher nicht lesbar".to_owned())?;
+        Ok(json.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default())
+    }
+
+    fn einstellungen_sichern(&mut self, e: Einstellungen) -> Ergebnis<()> {
+        let json = serde_json::to_string(&e).map_err(|e| e.to_string())?;
+        self.ablage
+            .set_item(EINSTELLUNGEN, &json)
+            .map_err(|_| "Browser-Speicher ist voll oder gesperrt".to_owned())
     }
 
     fn alle(&self) -> Ergebnis<Vec<Partie>> {

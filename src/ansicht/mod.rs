@@ -4,6 +4,7 @@ mod ergebnis;
 mod menue;
 mod spielfeld;
 mod statistik;
+mod tastenfeld;
 
 use std::sync::Arc;
 
@@ -111,10 +112,60 @@ pub fn feld(p: &Painter, r: Rect, text: &str, beschriftung: &str, farbe: Color32
     );
 }
 
-/// 1 % der kleineren Bildschirmkante (bezogen auf 4:3): Maß für Schrift und Abstände.
+/// Telefon im Hochformat; fast quadratische Flächen gelten noch als quer.
+pub fn hochkant(p: &Painter) -> bool {
+    let s = p.ctx().content_rect().size();
+    s.y > s.x * 1.25
+}
+
+/// Maß für Schrift und Abstände: quer 1 % der Höhe (bezogen auf 4:3), hochkant 1,25 % der Breite.
 pub fn einheit(p: &Painter) -> f32 {
     let s = p.ctx().content_rect().size();
-    s.y.min(s.x * 0.75) / 100.0
+    if hochkant(p) { s.x * 0.0125 } else { s.y.min(s.x * 0.75) / 100.0 }
+}
+
+/// Schaltflächen am unteren Rand. Hochkant brechen sie in mehrere Reihen um.
+pub type Knopf<'a> = (&'a str, Taste, &'a str, bool);
+
+fn je_reihe(p: &Painter, n: usize) -> usize {
+    match n {
+        _ if !hochkant(p) => n,
+        0..=4 => 2,
+        _ => 3,
+    }
+}
+
+/// Trennt unten Platz für `n` Schaltflächen ab: (Rest, Fußbereich).
+pub fn fuss_abtrennen(p: &Painter, r: Rect, n: usize) -> (Rect, Rect) {
+    let u = einheit(p);
+    let reihen = n.div_ceil(je_reihe(p, n)) as f32;
+    let h = reihen * u * 7.5 + (reihen - 1.0) * u * 1.5;
+    let y = r.bottom() - h;
+    let rest = Rect::from_min_max(r.min, pos2(r.right(), y - u * 1.8));
+    (rest, Rect::from_min_max(pos2(r.left(), y), r.max))
+}
+
+pub fn knopfreihe(ui: &Ui, aus: &mut Vec<Taste>, r: Rect, tasten: &[Knopf<'_>]) {
+    let u = einheit(ui.painter());
+    let pro = je_reihe(ui.painter(), tasten.len());
+    let reihen = tasten.len().div_ceil(pro) as f32;
+    let luecke = u * 1.5;
+    let h = (r.height() - luecke * (reihen - 1.0)) / reihen;
+    for (i, reihe) in tasten.chunks(pro).enumerate() {
+        // Quer nach Textlänge, damit alle Beschriftungen gleich groß bleiben
+        let gewicht = |k: &Knopf<'_>| {
+            if reihen > 1.0 { 1.0 } else { (k.0.len() + k.2.chars().count()) as f32 + 4.0 }
+        };
+        let summe: f32 = reihe.iter().map(gewicht).sum();
+        let nutz = r.width() - luecke * (reihe.len() as f32 - 1.0);
+        let mut x = r.left();
+        for k in reihe {
+            let b = nutz * gewicht(k) / summe;
+            let o = pos2(x, r.top() + (h + luecke) * i as f32);
+            knopf(ui, aus, Rect::from_min_size(o, vec2(b, h)), (k.0, k.1), k.2, k.3);
+            x += b + luecke;
+        }
+    }
 }
 
 pub fn rund(p: &Painter) -> f32 {
@@ -184,33 +235,28 @@ pub fn knopf(
 pub fn kopf(p: &Painter, links: &str, mitte: &str) -> Rect {
     let r = p.ctx().content_rect();
     let u = einheit(p);
-    p.rect_filled(r, 0.0, TUCH);
-    let leiste = Rect::from_min_size(r.min, vec2(r.width(), u * 9.0));
+    p.rect_filled(p.ctx().viewport_rect(), 0.0, TUCH);
+    let hoch = hochkant(p);
+    let zweizeilig = hoch && !links.is_empty();
+    let h = if zweizeilig { u * 12.5 } else { u * 9.0 };
+    let leiste = Rect::from_min_size(r.min, vec2(r.width(), h));
     p.rect_filled(leiste, 0.0, TUCH_DUNKEL);
-    let seite = r.width() * 0.17;
-    let uhr = chrono::Local::now().format("%d.%m.%Y  %H:%M").to_string();
-    let (l, m, re) = (leiste.left_center(), leiste.center(), leiste.right_center());
-    schrift(
-        p,
-        l + vec2(u * 2.0, 0.0),
-        Align2::LEFT_CENTER,
-        links,
-        u * 3.6,
-        seite,
-        KREIDE_BLASS,
-        false,
-    );
-    schrift(p, m, Align2::CENTER_CENTER, mitte, u * 6.2, r.width() * 0.6, KREIDE, true);
-    schrift(
-        p,
-        re - vec2(u * 2.0, 0.0),
-        Align2::RIGHT_CENTER,
-        &uhr,
-        u * 3.6,
-        seite,
-        KREIDE_BLASS,
-        false,
-    );
+    let c = Align2::CENTER_CENTER;
+    if hoch {
+        let y = leiste.top() + if zweizeilig { h * 0.36 } else { h * 0.5 };
+        let o = pos2(leiste.center().x, y);
+        schrift(p, o, c, mitte, u * 6.0, r.width() * 0.94, KREIDE, true);
+        let o = pos2(leiste.center().x, leiste.top() + h * 0.78);
+        schrift(p, o, c, links, u * 3.6, r.width() * 0.94, KREIDE_BLASS, false);
+    } else {
+        let seite = r.width() * 0.17;
+        let uhr = chrono::Local::now().format("%d.%m.%Y  %H:%M").to_string();
+        let (l, m, re) = (leiste.left_center(), leiste.center(), leiste.right_center());
+        let rand = vec2(u * 2.0, 0.0);
+        schrift(p, l + rand, Align2::LEFT_CENTER, links, u * 3.6, seite, KREIDE_BLASS, false);
+        schrift(p, m, c, mitte, u * 6.2, r.width() * 0.6, KREIDE, true);
+        schrift(p, re - rand, Align2::RIGHT_CENTER, &uhr, u * 3.6, seite, KREIDE_BLASS, false);
+    }
     Rect::from_min_max(pos2(r.left(), leiste.bottom()), r.max).shrink(u * 2.0)
 }
 
@@ -309,6 +355,9 @@ pub fn analyse(p: &Painter, r: Rect, spalten: &[(String, usize)]) {
 
 pub fn zeichnen(app: &mut App, ui: &mut Ui) -> Vec<Taste> {
     let mut aus = Vec::new();
+    let e = app.einstellungen;
+    let feld_an = app.tastenfeld_sichtbar();
+    let gesperrt = matches!(&app.ansicht, Ansicht::Spiel(s) if app.eingabe_gesperrt(s));
     match &mut app.ansicht {
         Ansicht::NeuerSpieler { name, verein, feld, .. } => {
             menue::neuer_spieler(ui, &mut aus, name, verein, feld);
@@ -320,9 +369,22 @@ pub fn zeichnen(app: &mut App, ui: &mut Ui) -> Vec<Taste> {
             menue::spielerwahl(ui, &mut aus, *modus, *teil, *seite, &liste);
         }
         Ansicht::Uebertrag { name, verein, eingabe, feld } => {
-            menue::uebertrag(ui, &mut aus, &crate::spiel::titel(name, verein), eingabe, *feld);
+            menue::uebertrag(
+                ui,
+                &mut aus,
+                &crate::spiel::titel(name, verein),
+                eingabe,
+                *feld,
+                feld_an,
+            );
         }
-        Ansicht::Spiel(s) => spielfeld::zeichnen(ui, &mut aus, s),
+        Ansicht::Spiel(s) => {
+            let pad = feld_an.then_some(gesperrt);
+            spielfeld::zeichnen(ui, &mut aus, s, e, pad);
+        }
+        Ansicht::Einstellungen { feld, vorschau_seit } => {
+            menue::einstellungen(ui, &mut aus, e, *feld, *vorschau_seit);
+        }
         Ansicht::Ergebnis { .. } | Ansicht::Rangliste { .. } | Ansicht::Spieler(_) => {
             statistik_oder_ergebnis(app, ui, &mut aus);
         }
@@ -356,7 +418,10 @@ fn statistik_oder_ergebnis(app: &App, ui: &Ui, aus: &mut Vec<Taste>) {
 fn meldungen(app: &App, p: &Painter) {
     let (r, u) = (p.ctx().content_rect(), einheit(p));
     let balken = |y: f32, text: &str, fehler: bool| {
-        let b = Rect::from_center_size(pos2(r.center().x, y), vec2(r.width() * 0.8, u * 6.5));
+        let b = Rect::from_center_size(
+            pos2(r.center().x, y),
+            vec2(r.width() * if hochkant(p) { 0.96 } else { 0.8 }, u * 6.5),
+        );
         p.rect_filled(b, rund(p), if fehler { ROT } else { GELB });
         let farbe = if fehler { Color32::WHITE } else { TINTE };
         schrift(
@@ -371,7 +436,15 @@ fn meldungen(app: &App, p: &Painter) {
         );
     };
     if let Some((text, fehler)) = &app.meldung {
-        balken(r.bottom() - u * 13.0, text, *fehler);
+        // Das Tastenfeld liegt unten; dort würde die Meldung Tasten verdecken.
+        let oben = app.tastenfeld_sichtbar()
+            && matches!(app.ansicht, Ansicht::Spiel(_) | Ansicht::Uebertrag { .. });
+        let y = if oben {
+            r.top() + u * 17.0
+        } else {
+            r.bottom() - u * if hochkant(p) { 32.0 } else { 13.0 }
+        };
+        balken(y, text, *fehler);
     }
     if let Some(e) = &app.db_fehler {
         balken(

@@ -1,12 +1,14 @@
 //! Die Zähltafel. Aufteilung wie beim alten BK-Scoreboard.
 
-use eframe::egui::{Align2, Color32, Painter, Rect, Stroke, Ui, pos2, vec2};
+use eframe::egui::{Align2, Color32, Painter, Rect, Sense, Stroke, Ui, pos2, vec2};
 
+use super::tastenfeld::{self, Belegung};
 use super::{
     FELD, GELB, KREIDE, KREIDE_BLASS, LINIE, ROT, TINTE, TINTE_BLASS, TUCH, TUCH_DUNKEL, einheit,
-    feld, knopf, kopf, rahmen, rund, schrift,
+    feld, hochkant, knopf, kopf, rahmen, rund, schrift,
 };
 use crate::app::{Frage, Overlay, Spiel, Taste};
+use crate::einstellungen::Einstellungen;
 use crate::spiel::{Partie, Teil, tabellenwert, zeit_text};
 
 fn stoss_text(wert: i32) -> String {
@@ -17,7 +19,8 @@ fn vorzeichenfarbe(wert: i32) -> Color32 {
     if wert < 0 { ROT } else { TINTE }
 }
 
-pub fn zeichnen(ui: &Ui, aus: &mut Vec<Taste>, s: &Spiel) {
+/// `pad`: Tastenfeld anzeigen, und ob dessen Ziffern gerade gesperrt sind
+pub fn zeichnen(ui: &Ui, aus: &mut Vec<Taste>, s: &Spiel, e: Einstellungen, pad: Option<bool>) {
     let p = ui.painter();
     let u = einheit(p);
     let partie = &s.partie;
@@ -26,76 +29,51 @@ pub fn zeichnen(ui: &Ui, aus: &mut Vec<Taste>, s: &Spiel) {
         Teil::Eins => "2 x 50 · Tisch 1".to_owned(),
         Teil::Zwei => "2 x 50 · Tisch 2".to_owned(),
     };
-    let r = kopf(p, &modus, &partie.titel());
+    let mut r = kopf(p, &modus, &partie.titel());
+    let dialog_offen = matches!(s.overlay, Overlay::Menue | Overlay::Frage(_));
+    // Was hinter einem Dialog liegt, nimmt keine Eingaben an.
+    let mut stumm = Vec::new();
+    let tippen = if dialog_offen { &mut stumm } else { &mut *aus };
+    if let Some(gesperrt) = pad {
+        let (rest, feld) = tastenfeld::aufteilen(ui, r);
+        r = rest;
+        tastenfeld::zeichnen(ui, tippen, feld, &belegung(s, gesperrt));
+    }
     let fuss = Rect::from_min_max(pos2(r.left(), r.bottom() - u * 4.0), r.max);
     let r = Rect::from_min_max(r.min, pos2(r.right(), fuss.top() - u * 1.5));
-    let luecke = u * 2.5;
-
-    let links = Rect::from_min_size(r.min, vec2(r.width() * 0.63, r.height()));
-    let rechts = Rect::from_min_max(pos2(links.right() + luecke, r.top()), r.max);
-    let oben_h = r.height() * 0.38;
-
-    // Stoß und Punktestand
-    let b = links.width() - luecke;
-    let anzahl = Rect::from_min_size(links.min, vec2(b * 0.42, oben_h));
-    let stand =
-        Rect::from_min_size(pos2(anzahl.right() + luecke, links.top()), vec2(b * 0.58, oben_h));
-    feld(p, anzahl, &partie.gespielt().to_string(), "Stoß-Anzahl", TINTE);
-    let punkte = partie.punkte();
-    feld(p, stand, &punkte.to_string(), "Punktestand", vorzeichenfarbe(punkte));
 
     let korrektur = match s.overlay {
         Overlay::Korrektur { feld, aendern } => Some((feld, aendern)),
         _ => None,
     };
-    let tafel = Rect::from_min_max(pos2(links.left(), anzahl.bottom() + u), links.max);
-    tabelle(p, tafel, partie, korrektur);
+    let f = if hochkant(p) { flaechen_hoch(r, u) } else { flaechen_quer(r, u) };
+    feld(p, f.anzahl, &partie.gespielt().to_string(), "Stoß-Anzahl", TINTE);
+    let punkte = partie.punkte();
+    feld(p, f.stand, &punkte.to_string(), "Punktestand", vorzeichenfarbe(punkte));
+    tabelle(ui, tippen, f.tafel, partie, korrektur);
 
-    // Rechte Spalte
-    let halb = (rechts.width() - luecke) / 2.0;
-    let klein = vec2(halb, r.height() * 0.19);
     let strich = |w: Option<i32>| w.map_or("–".to_owned(), |w| w.to_string());
-    let prognose = partie.prognose();
-    feld(
-        p,
-        Rect::from_min_size(rechts.min, klein),
-        &strich(prognose),
-        "Prognose",
-        vorzeichenfarbe(prognose.unwrap_or(0)),
-    );
-    let halbzeit = partie.halbzeit();
-    feld(
-        p,
-        Rect::from_min_size(pos2(rechts.left() + halb + luecke, rechts.top()), klein),
-        &strich(halbzeit),
-        "Halbzeit",
-        vorzeichenfarbe(halbzeit.unwrap_or(0)),
-    );
-
-    let hoehe = rechts.height();
-    let zeile = |von: f32, bis: f32, breite: f32| {
-        Rect::from_min_max(
-            pos2(rechts.center().x - rechts.width() * breite / 2.0, rechts.top() + hoehe * von),
-            pos2(rechts.center().x + rechts.width() * breite / 2.0, rechts.top() + hoehe * bis),
-        )
-    };
-    let stoss = zeile(0.225, 0.61, 0.72);
+    for (ort, wert, name) in
+        [(f.prognose, partie.prognose(), "Prognose"), (f.halbzeit, partie.halbzeit(), "Halbzeit")]
+    {
+        feld(p, ort, &strich(wert), name, vorzeichenfarbe(wert.unwrap_or(0)));
+    }
     if s.minus && korrektur.is_none() {
-        feld(p, stoss, "–", "Minus: Ziffer 1 bis 9", ROT);
+        feld(p, f.stoss, "–", "Minus: Ziffer 1 bis 9", ROT);
     } else {
         let wert = partie.stoesse.last().map(|s| s.wert);
-        let sichtbar = s.stoss_sichtbar(ui.input(|i| i.time));
+        let sichtbar = e.sichtbar(s.blinkt_seit, ui.input(|i| i.time));
         let text = wert.filter(|_| sichtbar).map_or(String::new(), stoss_text);
-        feld(p, stoss, &text, "Aktueller Stoß", vorzeichenfarbe(wert.unwrap_or(0)));
+        feld(p, f.stoss, &text, "Aktueller Stoß", vorzeichenfarbe(wert.unwrap_or(0)));
     }
     let minus = partie.minus_summe();
     let farbe = if minus > 0 { ROT } else { TINTE };
-    feld(p, zeile(0.635, 0.82, 0.55), &minus.to_string(), "Minus", farbe);
+    feld(p, f.minus, &minus.to_string(), "Minus", farbe);
     let pause = !s.laeuft && !partie.vollstaendig();
     let dauer = if pause { "Spieldauer – Uhr steht" } else { "Spieldauer" };
-    feld(p, zeile(0.845, 1.0, 0.8), &zeit_text(partie.dauer_ms), dauer, TINTE);
+    feld(p, f.dauer, &zeit_text(partie.dauer_ms), dauer, TINTE);
 
-    fusszeile(p, fuss, s);
+    fusszeile(p, fuss, s, pad.is_some());
     match s.overlay {
         Overlay::Menue => menue(ui, aus, s),
         Overlay::Frage(f) => frage(ui, aus, f, partie),
@@ -103,7 +81,97 @@ pub fn zeichnen(ui: &Ui, aus: &mut Vec<Taste>, s: &Spiel) {
     }
 }
 
-fn tabelle(p: &Painter, r: Rect, partie: &Partie, korrektur: Option<(usize, bool)>) {
+fn belegung(s: &Spiel, gesperrt: bool) -> Belegung {
+    let (komma, enter) = match s.overlay {
+        Overlay::Korrektur { aendern: false, .. } => ("Fertig", "Ändern"),
+        Overlay::Korrektur { aendern: true, .. } => ("Abbrechen", ""),
+        _ if s.partie.vollstaendig() => ("Zurück", "Speichern"),
+        _ => ("Zurück", if s.laeuft { "Pause" } else { "Start" }),
+    };
+    let korrektur = matches!(s.overlay, Overlay::Korrektur { .. });
+    let aendern = matches!(s.overlay, Overlay::Korrektur { aendern: true, .. });
+    Belegung {
+        ziffern: korrektur || !(gesperrt || s.partie.vollstaendig()),
+        minus_an: s.minus,
+        komma,
+        minus: if korrektur && !aendern { "" } else { "Minus" },
+        schraeg: if korrektur { "" } else { "Korrektur" },
+        menue: if korrektur { "" } else { "Menü" },
+        enter,
+    }
+}
+
+struct Flaechen {
+    anzahl: Rect,
+    stand: Rect,
+    prognose: Rect,
+    halbzeit: Rect,
+    stoss: Rect,
+    minus: Rect,
+    dauer: Rect,
+    tafel: Rect,
+}
+
+/// Aufteilung wie beim alten BK-Scoreboard.
+fn flaechen_quer(r: Rect, u: f32) -> Flaechen {
+    let luecke = u * 2.5;
+    let links = Rect::from_min_size(r.min, vec2(r.width() * 0.63, r.height()));
+    let rechts = Rect::from_min_max(pos2(links.right() + luecke, r.top()), r.max);
+    let oben_h = r.height() * 0.38;
+    let b = links.width() - luecke;
+    let anzahl = Rect::from_min_size(links.min, vec2(b * 0.42, oben_h));
+    let stand =
+        Rect::from_min_size(pos2(anzahl.right() + luecke, links.top()), vec2(b * 0.58, oben_h));
+    let halb = (rechts.width() - luecke) / 2.0;
+    let klein = vec2(halb, r.height() * 0.19);
+    let zeile = |von: f32, bis: f32, breite: f32| {
+        let (c, b) = (rechts.center().x, rechts.width() * breite / 2.0);
+        Rect::from_min_max(
+            pos2(c - b, rechts.top() + rechts.height() * von),
+            pos2(c + b, rechts.top() + rechts.height() * bis),
+        )
+    };
+    Flaechen {
+        anzahl,
+        stand,
+        prognose: Rect::from_min_size(rechts.min, klein),
+        halbzeit: Rect::from_min_size(pos2(rechts.left() + halb + luecke, rechts.top()), klein),
+        stoss: zeile(0.225, 0.61, 0.72),
+        minus: zeile(0.635, 0.82, 0.55),
+        dauer: zeile(0.845, 1.0, 0.8),
+        tafel: Rect::from_min_max(pos2(links.left(), anzahl.bottom() + u), links.max),
+    }
+}
+
+/// Hochformat: große Werte in zwei Reihen, darunter die Tabelle.
+fn flaechen_hoch(r: Rect, u: f32) -> Flaechen {
+    let reihe = |von: f32, bis: f32, x: f32, breite: f32| {
+        Rect::from_min_max(
+            pos2(r.left() + r.width() * x, r.top() + r.height() * von),
+            pos2(r.left() + r.width() * (x + breite), r.top() + r.height() * bis),
+        )
+        .shrink2(vec2(u * 0.7, 0.0))
+    };
+    Flaechen {
+        anzahl: reihe(0.0, 0.27, 0.0, 0.28),
+        stand: reihe(0.0, 0.27, 0.28, 0.44),
+        stoss: reihe(0.0, 0.27, 0.72, 0.28),
+        prognose: reihe(0.29, 0.47, 0.0, 0.24),
+        halbzeit: reihe(0.29, 0.47, 0.24, 0.24),
+        minus: reihe(0.29, 0.47, 0.48, 0.2),
+        dauer: reihe(0.29, 0.47, 0.68, 0.32),
+        tafel: reihe(0.49, 1.0, 0.0, 1.0),
+    }
+}
+
+fn tabelle(
+    ui: &Ui,
+    aus: &mut Vec<Taste>,
+    r: Rect,
+    partie: &Partie,
+    korrektur: Option<(usize, bool)>,
+) {
+    let p = ui.painter();
     let u = einheit(p);
     p.rect_filled(r, 0.0, FELD);
     let letzter = partie.letzter_stoss();
@@ -150,6 +218,9 @@ fn tabelle(p: &Painter, r: Rect, partie: &Partie, korrektur: Option<(usize, bool
     }
     for (i, (s, stand)) in partie.stoesse.iter().zip(partie.verlauf()).enumerate() {
         let z = zelle(partie.versatz() + i);
+        if ui.interact(z, ui.scope_id().with(("stoss", i)), Sense::click()).clicked() {
+            aus.push(Taste::Feld(i));
+        }
         let text = tabellenwert(stand, s.wert);
         let farbe = match s.wert {
             0 => TINTE_BLASS,
@@ -168,12 +239,15 @@ fn tabelle(p: &Painter, r: Rect, partie: &Partie, korrektur: Option<(usize, bool
     }
 }
 
-fn fusszeile(p: &Painter, r: Rect, s: &Spiel) {
+fn fusszeile(p: &Painter, r: Rect, s: &Spiel, pad: bool) {
     let (text, auffaellig) = match s.overlay {
         Overlay::Korrektur { feld, aendern } => {
             let nr = s.partie.versatz() + feld + 1;
             let wert = stoss_text(s.partie.stoesse[feld].wert);
-            let text = if aendern {
+            let text = if pad {
+                let was = if aendern { "neuen Wert eingeben" } else { "anderen Stoß antippen oder Ändern" };
+                format!("Stoß {nr} ({wert}): {was}")
+            } else if aendern {
                 let vz = if s.minus { "Minus, " } else { "" };
                 format!("Stoß {nr} (bisher {wert}): {vz}neue Ziffer eingeben     ,  abbrechen")
             } else {
@@ -181,6 +255,9 @@ fn fusszeile(p: &Painter, r: Rect, s: &Spiel) {
             };
             (text, true)
         }
+        // Mit Tastenfeld sind die Tasten beschriftet, hier genügt ein Hinweis.
+        _ if pad && s.partie.vollstaendig() => ("Alle Stöße gezählt – bitte speichern".into(), true),
+        _ if pad => ("Stoß in der Tabelle antippen, um ihn zu ändern".into(), false),
         _ if s.numlock_hinweis => ("NumLock ist aus – bitte einschalten".into(), true),
         _ if s.partie.vollstaendig() => (
             "Alle Stöße gezählt     Enter  Ergebnis speichern     /  Korrektur     ,  letzten Stoß zurück".into(),
@@ -214,7 +291,10 @@ fn fusszeile(p: &Painter, r: Rect, s: &Spiel) {
 fn dialog(p: &Painter, titel: &str, zeilen: f32) -> Rect {
     let (r, u) = (p.ctx().content_rect(), einheit(p));
     p.rect_filled(r, 0.0, Color32::from_black_alpha(150));
-    let d = Rect::from_center_size(r.center(), vec2(u * 84.0, u * (16.0 + zeilen * 10.0)));
+    let d = Rect::from_center_size(
+        r.center(),
+        vec2((u * 84.0).min(r.width() * 0.94), u * (16.0 + zeilen * 10.0)),
+    );
     p.rect_filled(d, rund(p) * 1.5, TUCH_DUNKEL);
     rahmen(p, d, u * 0.3, TUCH);
     let o = pos2(d.center().x, d.top() + u * 6.5);

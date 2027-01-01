@@ -3,6 +3,7 @@
 mod ansicht;
 mod app;
 mod bericht;
+mod einstellungen;
 mod plattform;
 mod speicher;
 mod spiel;

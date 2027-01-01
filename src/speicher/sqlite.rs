@@ -1,8 +1,9 @@
 use std::path::Path;
 
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use super::{Ergebnis, Speicher};
+use crate::einstellungen::{Einstellungen, Tastenfeld};
 use crate::spiel::{Modus, Partie, Status, Stoss, Teil, Uebertrag};
 
 const SCHEMA: &str = "
@@ -70,6 +71,11 @@ impl Sqlite {
             1 => {}
             v => return Err(format!("Datenbank stammt aus einer neueren Version (Schema {v})")),
         }
+        // Nur eine Ergänzung: ältere Programmversionen können die Datenbank weiter öffnen.
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS einstellung (name TEXT PRIMARY KEY, wert INTEGER NOT NULL)",
+        )
+        .map_err(text)?;
         Ok(Self { db })
     }
 }
@@ -122,6 +128,36 @@ impl Speicher for Sqlite {
         }
         for p in sichern {
             schreiben(&tx, p).map_err(text)?;
+        }
+        tx.commit().map_err(text)
+    }
+
+    fn einstellungen(&self) -> Ergebnis<Einstellungen> {
+        let wert = |name: &str, ersatz: u32| {
+            self.db
+                .query_row("SELECT wert FROM einstellung WHERE name = ?1", [name], |r| r.get(0))
+                .optional()
+                .map(|w| w.unwrap_or(ersatz))
+                .map_err(text)
+        };
+        let e = Einstellungen::default();
+        Ok(Einstellungen {
+            blinken: wert("blinken", e.blinken)?,
+            blink_ms: wert("blink_ms", e.blink_ms)?,
+            tastenfeld: Tastenfeld::ALLE
+                .get(wert("tastenfeld", 0)? as usize)
+                .copied()
+                .unwrap_or_default(),
+        })
+    }
+
+    fn einstellungen_sichern(&mut self, e: Einstellungen) -> Ergebnis<()> {
+        let tx = self.db.transaction().map_err(text)?;
+        for (name, wert) in
+            [("blinken", e.blinken), ("blink_ms", e.blink_ms), ("tastenfeld", e.tastenfeld as u32)]
+        {
+            tx.execute("INSERT OR REPLACE INTO einstellung VALUES (?1, ?2)", params![name, wert])
+                .map_err(text)?;
         }
         tx.commit().map_err(text)
     }
@@ -254,6 +290,22 @@ mod tests {
         }
         let db = Sqlite::oeffnen(&pfad).unwrap();
         assert_eq!(db.alle().unwrap(), [fertig, zwei]);
+        drop(db);
+        std::fs::remove_file(pfad).unwrap();
+    }
+
+    #[test]
+    fn einstellungen_bleiben_und_alte_datenbank_wird_ergaenzt() {
+        let pfad = std::env::temp_dir().join(format!("bk-{}.sqlite", uuid::Uuid::new_v4()));
+        Connection::open(&pfad).unwrap().execute_batch(SCHEMA).unwrap(); // Stand v0.1.0
+        let neu = Einstellungen { blinken: 5, blink_ms: 1200, tastenfeld: Tastenfeld::Aus };
+        {
+            let mut db = Sqlite::oeffnen(&pfad).unwrap();
+            assert_eq!(db.einstellungen().unwrap(), Einstellungen::default());
+            db.einstellungen_sichern(neu).unwrap();
+        }
+        let db = Sqlite::oeffnen(&pfad).unwrap();
+        assert_eq!(db.einstellungen().unwrap(), neu);
         drop(db);
         std::fs::remove_file(pfad).unwrap();
     }

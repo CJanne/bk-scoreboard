@@ -4,12 +4,15 @@ use eframe::egui::{
     self, Align2, Color32, FontId, Painter, Rect, Shape, Stroke, TextEdit, Ui, pos2, vec2,
 };
 
+use super::tastenfeld::{self, Belegung};
 use super::{
-    FELD, GELB, KREIDE, KREIDE_BLASS, ROT, TINTE, TUCH_DUNKEL, TUCH_HELL, einheit, knopf, kopf,
-    rahmen, rund, schrift, zahl,
+    FELD, GELB, KREIDE, KREIDE_BLASS, ROT, TINTE, TUCH_DUNKEL, TUCH_HELL, einheit, fuss_abtrennen,
+    hochkant, knopf, knopfreihe, kopf, rahmen, rund, schrift, zahl,
 };
 use crate::app::{JE_SEITE, Taste};
+use crate::einstellungen::Einstellungen;
 use crate::spiel::{Modus, Partie, Teil, titel};
+use crate::statistik::komma;
 
 fn zeile(r: Rect, i: usize, h: f32, abstand: f32) -> Rect {
     Rect::from_min_size(pos2(r.left(), r.top() + (h + abstand) * i as f32), vec2(r.width(), h))
@@ -19,7 +22,10 @@ pub fn start(ui: &Ui, aus: &mut Vec<Taste>, offen: Option<&Partie>) {
     let p = ui.painter();
     let u = einheit(p);
     let r = kopf(p, "", "BK-Scoreboard");
-    let links = Rect::from_min_size(r.min, vec2(r.width() * 0.52, r.height()));
+    // Hochkant entfällt das Bild zugunsten breiter Schaltflächen.
+    let hoch = hochkant(p);
+    let links =
+        Rect::from_min_size(r.min, vec2(r.width() * if hoch { 1.0 } else { 0.52 }, r.height()));
     let links = links.shrink2(vec2(u * 2.0, u * 4.0));
     let mut punkte = vec![
         ("1", Taste::Ziffer(1), "100 Stoß".to_owned()),
@@ -31,11 +37,16 @@ pub fn start(ui: &Ui, aus: &mut Vec<Taste>, offen: Option<&Partie>) {
         let text = format!("Fortsetzen: {}, Stoß {}", o.name, o.gespielt());
         punkte.push(("5", Taste::Ziffer(5), text));
     }
+    punkte.push(("6", Taste::Ziffer(6), "Einstellungen".to_owned()));
     if !cfg!(target_arch = "wasm32") {
         punkte.push(("0", Taste::Ziffer(0), "Ende".to_owned()));
     }
+    let h = (links.height() / punkte.len() as f32 - u * 1.8).min(u * 10.5);
     for (i, (k, t, text)) in punkte.iter().enumerate() {
-        knopf(ui, aus, zeile(links, i, u * 10.5, u * 2.2), (k, *t), text, true);
+        knopf(ui, aus, zeile(links, i, h, u * 1.8), (k, *t), text, true);
+    }
+    if hoch {
+        return;
     }
     let bild = Rect::from_min_max(
         pos2(links.right() + u * 6.0, links.top()),
@@ -70,7 +81,9 @@ fn kegelbild(p: &Painter, r: Rect) {
 pub fn tischwahl(ui: &Ui, aus: &mut Vec<Taste>) {
     let p = ui.painter();
     let u = einheit(p);
-    let r = kopf(p, "2 x 50 Stoß", "Welcher Tisch?").shrink2(vec2(u * 12.0, u * 8.0));
+    let r = kopf(p, "2 x 50 Stoß", "Welcher Tisch?");
+    let rand = if hochkant(p) { 0.0 } else { 12.0 };
+    let r = r.shrink2(vec2(u * rand, u * 8.0));
     let punkte = [
         ("1", 1, "Tisch 1: Stoß 1 bis 50"),
         ("2", 2, "Tisch 2: Ergebnis übernehmen, Stoß 51 bis 100"),
@@ -101,8 +114,7 @@ pub fn spielerwahl(
     let p = ui.painter();
     let u = einheit(p);
     let r = kopf(p, &disziplin(modus, teil), "Wer spielt?");
-    let fuss = Rect::from_min_max(pos2(r.left(), r.bottom() - u * 7.5), r.max);
-    let platz = Rect::from_min_max(r.min, pos2(r.right(), fuss.top() - u * 2.0));
+    let (platz, fuss) = fuss_abtrennen(p, r, 4);
     let (b, h) = (platz.width() / 3.0, platz.height() / 3.0);
     if liste.is_empty() {
         let text = "Noch keine Spieler gespeichert.  +  legt einen neuen an.";
@@ -139,11 +151,7 @@ pub fn spielerwahl(
         (",", Taste::Komma, "Weitere", liste.len() > JE_SEITE),
         ("/", Taste::Menue, "Zurück", true),
     ];
-    let fb = (fuss.width() - u * 6.0) / 4.0;
-    for (i, (k, t, text, aktiv)) in tasten.into_iter().enumerate() {
-        let o = pos2(fuss.left() + (fb + u * 2.0) * i as f32, fuss.top());
-        knopf(ui, aus, Rect::from_min_size(o, vec2(fb, fuss.height())), (k, t), text, aktiv);
-    }
+    knopfreihe(ui, aus, fuss, &tasten);
 }
 
 pub fn neuer_spieler(
@@ -155,7 +163,9 @@ pub fn neuer_spieler(
 ) {
     let p = ui.painter().clone();
     let u = einheit(&p);
-    let r = kopf(&p, "", "Neuer Spieler").shrink2(vec2(u * 14.0, u * 5.0));
+    let r = kopf(&p, "", "Neuer Spieler");
+    let rand = if hochkant(&p) { 0.0 } else { 14.0 };
+    let r = r.shrink2(vec2(u * rand, u * 5.0));
     let felder =
         [("Name", name, "z. B. Muster, F."), ("Verein / Mannschaft", verein, "freiwillig")];
     for (i, (titel, text, beispiel)) in felder.into_iter().enumerate() {
@@ -194,36 +204,118 @@ pub fn neuer_spieler(
     }
 }
 
-pub fn uebertrag(ui: &Ui, aus: &mut Vec<Taste>, spieler: &str, eingabe: &[String; 2], feld: usize) {
+pub fn uebertrag(
+    ui: &Ui,
+    aus: &mut Vec<Taste>,
+    spieler: &str,
+    eingabe: &[String; 2],
+    feld: usize,
+    pad: bool,
+) {
     let p = ui.painter();
     let u = einheit(p);
     let r = kopf(p, &titel("2 x 50", "Tisch 2"), spieler);
+    let weiter = if feld == 0 { "Weiter zum Minus" } else { "Partie ab Stoß 51" };
+    let r = if pad {
+        let (rest, tasten) = tastenfeld::aufteilen(ui, r);
+        let belegung = Belegung {
+            ziffern: true,
+            minus_an: false,
+            komma: "Löschen",
+            minus: if feld == 0 { "+ / –" } else { "" },
+            schraeg: "",
+            menue: "Zurück",
+            enter: if feld == 0 { "Weiter" } else { "Start" },
+        };
+        tastenfeld::zeichnen(ui, aus, tasten, &belegung);
+        rest
+    } else {
+        let tasten = [
+            ("Enter", Taste::Enter, weiter, true),
+            (",", Taste::Komma, "Ziffer löschen", true),
+            ("/", Taste::Menue, "Zurück", true),
+        ];
+        let (rest, fuss) = fuss_abtrennen(p, r, tasten.len());
+        knopfreihe(ui, aus, fuss, &tasten);
+        rest
+    };
     let m = Align2::CENTER_CENTER;
     let o = pos2(r.center().x, r.top() + u * 6.0);
     schrift(p, o, m, "Ergebnis von Tisch 1 übernehmen", u * 5.5, r.width(), KREIDE, true);
-    let b = r.width() * 0.34;
+    let b = (r.width() - u * 4.0) / 2.0;
+    let h = (r.height() - u * 21.0).min(u * 36.0);
     for (i, name) in ["Punkte", "Minus"].into_iter().enumerate() {
-        let x = r.center().x + (i as f32 - 0.5) * (b + u * 4.0);
-        let z = Rect::from_center_size(pos2(x, r.top() + u * 33.0), vec2(b, u * 34.0));
+        let o = pos2(r.left() + (b + u * 4.0) * i as f32, r.top() + u * 12.0);
+        let z = Rect::from_min_size(o, vec2(b, h));
         p.rect_filled(z, rund(p), FELD);
         let farbe = if i == 1 || eingabe[i].starts_with('-') { ROT } else { TINTE };
         zahl(p, z, &eingabe[i], farbe);
         if feld == i {
             rahmen(p, z, u * 0.9, GELB);
         }
-        let unten = pos2(x, z.bottom() + u * 4.0);
+        let unten = pos2(z.center().x, z.bottom() + u * 4.0);
         schrift(p, unten, m, name, u * 4.8, b, KREIDE, feld == i);
     }
-    let fuss = Rect::from_min_max(pos2(r.left(), r.bottom() - u * 8.0), r.max);
-    let fb = (fuss.width() - u * 4.0) / 3.0;
-    let weiter = if feld == 0 { "Weiter zum Minus" } else { "Partie ab Stoß 51" };
+}
+
+pub fn einstellungen(
+    ui: &Ui,
+    aus: &mut Vec<Taste>,
+    e: Einstellungen,
+    feld: usize,
+    vorschau_seit: Option<f64>,
+) {
+    let p = ui.painter();
+    let u = einheit(p);
     let tasten = [
-        ("Enter", Taste::Enter, weiter),
-        (",", Taste::Komma, "Ziffer löschen"),
-        ("/", Taste::Menue, "Zurück"),
+        ("8", Taste::Hoch, "Auf", true),
+        ("2", Taste::Runter, "Ab", true),
+        ("4", Taste::Links, "Weniger", true),
+        ("6", Taste::Rechts, "Mehr", true),
+        ("Enter", Taste::Enter, "Testen", true),
+        ("/", Taste::Menue, "Zurück", true),
     ];
-    for (i, (k, t, text)) in tasten.into_iter().enumerate() {
-        let o = pos2(fuss.left() + (fb + u * 2.0) * i as f32, fuss.top());
-        knopf(ui, aus, Rect::from_min_size(o, vec2(fb, fuss.height())), (k, t), text, true);
+    let (r, fuss) = fuss_abtrennen(p, kopf(p, "", "Einstellungen"), tasten.len());
+    knopfreihe(ui, aus, fuss, &tasten);
+    let hoch = hochkant(p);
+    let breite = r.width() * if hoch { 1.0 } else { 0.6 };
+    let links = Rect::from_min_size(r.min, vec2(breite, r.height()));
+    let sekunden = |ms: u32| format!("{} s", komma(f64::from(ms) / 1000.0, 1));
+    let anzahl = if e.blinken == 0 { "aus".to_owned() } else { format!("{} x", e.blinken) };
+    let zeilen = [
+        ("Stoß blinkt", anzahl),
+        ("Dauer je Blinken", sekunden(e.blink_ms)),
+        ("Tastenfeld auf dem Bildschirm", e.tastenfeld.name().to_owned()),
+    ];
+    for (i, (name, wert)) in zeilen.iter().enumerate() {
+        let z = zeile(links.translate(vec2(0.0, u * 3.0)), i, u * 14.0, u * 2.5);
+        p.rect_filled(z, rund(p), FELD);
+        if ui.interact(z, ui.scope_id().with(("einstellung", i)), egui::Sense::click()).clicked() {
+            aus.push(Taste::Feld(i));
+        }
+        if i == feld {
+            rahmen(p, z, u * 0.9, GELB);
+        }
+        let (l, re) = (z.left_center() + vec2(u * 3.0, 0.0), z.right_center() - vec2(u * 3.0, 0.0));
+        let w = z.width();
+        schrift(p, l, Align2::LEFT_CENTER, name, u * 5.2, w * 0.62, TINTE, false);
+        schrift(p, re, Align2::RIGHT_CENTER, wert, u * 8.0, w * 0.28, TINTE, true);
     }
+    let text = match (feld, e.blinken) {
+        (2, _) => "auto: erscheint auf Telefonen und Tablets von selbst".to_owned(),
+        (_, 0) => "Der nächste Stoß kann sofort eingegeben werden.".to_owned(),
+        _ => format!("Nächster Stoß möglich nach {}", sekunden(e.sperre_ms())),
+    };
+    let o = pos2(links.left(), links.top() + u * 55.0);
+    schrift(p, o, Align2::LEFT_CENTER, &text, u * 4.4, links.width(), KREIDE, false);
+
+    let bild = if hoch {
+        let h = (r.bottom() - o.y - u * 5.0).min(u * 42.0);
+        Rect::from_min_size(pos2(r.center().x - u * 18.0, o.y + u * 5.0), vec2(u * 36.0, h))
+    } else {
+        let b = r.width() * 0.28;
+        Rect::from_min_size(pos2(r.right() - b - u * 4.0, r.top() + u * 3.0), vec2(b, u * 42.0))
+    };
+    let ziffer = if e.sichtbar(vorschau_seit, ui.input(|i| i.time)) { "4" } else { "" };
+    super::feld(p, bild, ziffer, "Vorschau", TINTE);
 }

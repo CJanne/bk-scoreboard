@@ -1,8 +1,8 @@
 use eframe::egui::{Align2, Rect, Ui, pos2, vec2};
 
 use super::{
-    FELD, GELB, GRUEN, Linie, OCKER, ROT, TINTE, TINTE_BLASS, analyse, diagramm, einheit, feld,
-    knopf, kopf, rund, schrift,
+    FELD, GELB, GRUEN, Knopf, Linie, OCKER, ROT, TINTE, TINTE_BLASS, analyse, diagramm, einheit,
+    feld, fuss_abtrennen, hochkant, knopfreihe, kopf, rund, schrift,
 };
 use crate::app::{Taste, korrigierbar};
 use crate::spiel::{Partie, Teil, zeit_text};
@@ -35,14 +35,14 @@ pub fn zeichnen(ui: &Ui, aus: &mut Vec<Taste>, partie: &Partie, loeschen: bool) 
         );
         r.min.y = b.bottom() + u * 1.5;
     }
-    let fuss = Rect::from_min_max(pos2(r.left(), r.bottom() - u * 7.0), r.max);
-    r.max.y = fuss.top() - u * 2.0;
+    let tasten = knoepfe(partie, loeschen);
+    let (r, fuss) = fuss_abtrennen(p, r, tasten.len());
+    knopfreihe(ui, aus, fuss, &tasten);
 
-    // Ergebnisfelder
+    // Ergebnisfelder: quer eine Reihe, hochkant zwei
+    let hoch = hochkant(p);
     let luecke = u * 2.0;
-    let h = r.height() * 0.36;
-    let mut x = r.left();
-    let nutz = r.width() - 3.0 * luecke;
+    let h = r.height() * if hoch { 0.34 } else { 0.36 };
     let halbzeit = partie.halbzeit().map_or("–".into(), |h| h.to_string());
     let minus = partie.minus_summe();
     let (eins, erg) = (partie.teil == Teil::Eins, partie.ergebnis());
@@ -57,22 +57,43 @@ pub fn zeichnen(ui: &Ui, aus: &mut Vec<Taste>, partie: &Partie, loeschen: bool) 
         (0.19, minus.to_string(), "Minus", if minus > 0 { ROT } else { TINTE }),
         (0.25, zeit_text(partie.dauer_ms), "Spielzeit", TINTE),
     ];
-    for (anteil, text, name, farbe) in felder {
-        let b = nutz * anteil;
-        feld(p, Rect::from_min_size(pos2(x, r.top()), vec2(b, h)), &text, name, farbe);
-        x += b + luecke;
+    let nutz = r.width() - 3.0 * luecke;
+    let mut x = r.left();
+    for (i, (anteil, text, name, farbe)) in felder.into_iter().enumerate() {
+        let ort = if hoch {
+            let g = vec2((r.width() - luecke) / 2.0, (h - u) / 2.0);
+            let o = vec2((g.x + luecke) * (i % 2) as f32, (g.y + u) * (i / 2) as f32);
+            Rect::from_min_size(r.min + o, g)
+        } else {
+            let b = nutz * anteil;
+            x += b + luecke;
+            Rect::from_min_size(pos2(x - b - luecke, r.top()), vec2(b, h))
+        };
+        feld(p, ort, &text, name, farbe);
     }
 
     // Spielanalyse
     let reihe = Rect::from_min_size(
         pos2(r.left(), r.top() + h + u * 1.5),
-        vec2(r.width(), r.height() * 0.18),
+        vec2(r.width(), r.height() * if hoch { 0.12 } else { 0.18 }),
     );
     analyse(p, reihe, &a.spalten());
 
     // Verlauf und Kennzahlen
     let unten = Rect::from_min_max(pos2(r.left(), reihe.bottom() + u * 1.5), r.max);
-    let bild = Rect::from_min_size(unten.min, vec2(unten.width() * 0.54, unten.height()));
+    let (bild, tab) = if hoch {
+        let y = unten.top() + unten.height() * 0.48;
+        (
+            Rect::from_min_max(unten.min, pos2(unten.right(), y - u)),
+            Rect::from_min_max(pos2(unten.left(), y + u), unten.max),
+        )
+    } else {
+        let x = unten.left() + unten.width() * 0.54;
+        (
+            Rect::from_min_max(unten.min, pos2(x, unten.bottom())),
+            Rect::from_min_max(pos2(x + luecke, unten.top()), unten.max),
+        )
+    };
     let ab = partie.versatz() + 1;
     let linie = |werte: Vec<i32>, ab_stoss: usize| -> Vec<(f32, f32)> {
         let nummeriert = werte.into_iter().enumerate().map(|(i, w)| (ab + i, w));
@@ -95,7 +116,6 @@ pub fn zeichnen(ui: &Ui, aus: &mut Vec<Taste>, partie: &Partie, loeschen: bool) 
     ];
     diagramm(p, bild, &linien, true);
 
-    let tab = Rect::from_min_max(pos2(bild.right() + luecke, unten.top()), unten.max);
     p.rect_filled(tab, rund(p), FELD);
     let werte = a.kennzahlen();
     let zh = tab.height() / (werte.len() as f32 + 0.4);
@@ -106,24 +126,20 @@ pub fn zeichnen(ui: &Ui, aus: &mut Vec<Taste>, partie: &Partie, loeschen: bool) 
         schrift(p, l, Align2::LEFT_CENTER, name, g, tab.width() * 0.62, TINTE_BLASS, false);
         schrift(p, re, Align2::RIGHT_CENTER, wert, g, tab.width() * 0.32, TINTE, true);
     }
+}
 
-    let tasten: &[(&str, Taste, &str, bool)] = if loeschen {
-        &[
+fn knoepfe(partie: &Partie, loeschen: bool) -> Vec<Knopf<'static>> {
+    if loeschen {
+        vec![
             ("1", Taste::Ziffer(1), "Ja, endgültig löschen", true),
             ("0", Taste::Ziffer(0), "Nein, behalten", true),
         ]
     } else {
-        &[
+        vec![
             ("1", Taste::Ziffer(1), "Drucken", true),
             ("2", Taste::Ziffer(2), "Bearbeiten", korrigierbar(partie)),
             ("3", Taste::Ziffer(3), "Löschen", true),
             ("Enter", Taste::Enter, "Fertig", true),
         ]
-    };
-    let n = tasten.len() as f32;
-    let b = (fuss.width() - luecke * (n - 1.0)) / n;
-    for (i, (k, t, text, aktiv)) in tasten.iter().enumerate() {
-        let o = pos2(fuss.left() + (b + luecke) * i as f32, fuss.top());
-        knopf(ui, aus, Rect::from_min_size(o, vec2(b, fuss.height())), (k, *t), text, *aktiv);
     }
 }

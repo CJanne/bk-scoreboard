@@ -2,6 +2,7 @@
 
 use eframe::egui;
 
+use crate::einstellungen::{Einstellungen, Tastenfeld};
 use crate::plattform::{self, Postfach};
 use crate::speicher::{Speicher, austausch};
 use crate::spiel::{Modus, Partie, Status, Teil, Uebertrag};
@@ -20,6 +21,8 @@ pub enum Taste {
     Stern,
     /// Esc: Partiemenü bzw. zurück
     Menue,
+    /// Angetippter Stoß, Listeneintrag oder Einstellung
+    Feld(usize),
     Hoch,
     Runter,
     Links,
@@ -107,16 +110,6 @@ impl Spiel {
             blinkt_seit: None,
         }
     }
-
-    fn blinkt(&self, zeit: f64) -> bool {
-        self.blinkt_seit.is_some_and(|ab| zeit - ab < BLINKEN * 2.0 * BLINKTAKT)
-    }
-
-    /// Erst sichtbar, dann aus: Der Wert ist sofort lesbar und bleibt am Ende stehen.
-    pub fn stoss_sichtbar(&self, zeit: f64) -> bool {
-        !self.blinkt(zeit)
-            || self.blinkt_seit.is_none_or(|ab| ((zeit - ab) / BLINKTAKT) as i64 % 2 == 0)
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -138,11 +131,13 @@ pub enum Ansicht {
     Ergebnis { id: String, zurueck: Option<SpielerListe>, loeschen: bool },
     Rangliste { modus: Modus, auswahl: usize },
     Spieler(SpielerListe),
+    Einstellungen { feld: usize, vorschau_seit: Option<f64> },
 }
 
 pub struct App {
     db: Box<dyn Speicher>,
     pub partien: Vec<Partie>,
+    pub einstellungen: Einstellungen,
     pub ansicht: Ansicht,
     /// Text und ob es ein Fehler ist; verschwindet mit der nächsten Eingabe
     pub meldung: Option<(String, bool)>,
@@ -150,16 +145,12 @@ pub struct App {
     pub db_fehler: Option<String>,
     postfach: Postfach,
     vollbild: bool,
+    touch: bool,
     letzte_zeit: f64,
     rest_ms: f64,
 }
 
 pub const JE_SEITE: usize = 9;
-
-/// So oft blinkt ein eingegebener Stoß.
-const BLINKEN: f64 = 3.0;
-/// Sekunden je Hell- bzw. Dunkelphase
-const BLINKTAKT: f64 = 0.2;
 
 fn jetzt() -> i64 {
     chrono::Utc::now().timestamp_millis()
@@ -170,16 +161,34 @@ impl App {
         let mut app = Self {
             db,
             partien: Vec::new(),
+            einstellungen: Einstellungen::default(),
             ansicht: Ansicht::Start,
             meldung: None,
             db_fehler,
             postfach: Postfach::default(),
             vollbild,
+            touch: plattform::touchgeraet(),
             letzte_zeit: 0.0,
             rest_ms: 0.0,
         };
         app.neu_laden();
+        match app.db.einstellungen() {
+            Ok(e) => app.einstellungen = e.begrenzt(),
+            Err(e) => app.meldung = Some((e, true)),
+        }
         app
+    }
+
+    pub fn tastenfeld_sichtbar(&self) -> bool {
+        match self.einstellungen.tastenfeld {
+            Tastenfeld::Auto => self.touch,
+            Tastenfeld::An => true,
+            Tastenfeld::Aus => false,
+        }
+    }
+
+    pub fn eingabe_gesperrt(&self, s: &Spiel) -> bool {
+        self.einstellungen.blinkt(s.blinkt_seit, self.letzte_zeit)
     }
 
     fn neu_laden(&mut self) {
@@ -265,6 +274,9 @@ impl App {
             Ansicht::Ergebnis { id, zurueck, loeschen } => self.ergebnis(id, zurueck, loeschen, t),
             Ansicht::Rangliste { modus, auswahl } => self.ranglisten_taste(modus, auswahl, t, ctx),
             Ansicht::Spieler(l) => self.spieler_taste(l, t),
+            Ansicht::Einstellungen { feld, vorschau_seit } => {
+                self.einstellungen_taste(feld, vorschau_seit, t)
+            }
         };
     }
 
@@ -279,6 +291,7 @@ impl App {
                 Some(p) => Ansicht::Spiel(Spiel::neu(p.clone())),
                 None => Ansicht::Start,
             },
+            Taste::Ziffer(6) => Ansicht::Einstellungen { feld: 0, vorschau_seit: None },
             Taste::Ziffer(0) if !cfg!(target_arch = "wasm32") => {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 Ansicht::Start
@@ -378,11 +391,19 @@ impl App {
     }
 
     fn spiel(&mut self, mut s: Spiel, t: Taste) -> Ansicht {
+        if let Taste::Feld(feld) = t {
+            let erlaubt = matches!(s.overlay, Overlay::Kein | Overlay::Korrektur { .. });
+            if erlaubt && feld < s.partie.stoesse.len() {
+                s.minus = false;
+                s.overlay = Overlay::Korrektur { feld, aendern: true };
+            }
+            return Ansicht::Spiel(s);
+        }
         match s.overlay {
             Overlay::Kein => match t {
                 // Erst nach dem Blinken zählt der nächste Stoß. Ein Minus bleibt erlaubt: Ginge es
                 // verloren, würde die folgende Ziffer als Pluspunkte gebucht.
-                Taste::Ziffer(_) if s.blinkt(self.letzte_zeit) => {}
+                Taste::Ziffer(_) if self.eingabe_gesperrt(&s) => {}
                 Taste::Ziffer(0) if s.minus => {
                     self.meldung =
                         Some(("Ein Minusstoß zählt mindestens 1 – Ziffer 1 bis 9".into(), true));
@@ -574,6 +595,7 @@ impl App {
         ctx: &egui::Context,
     ) -> Ansicht {
         let liste = self.rangliste(modus);
+        let (auswahl, t) = antippen(auswahl, t);
         match t.richtung() {
             Taste::Hoch => Ansicht::Rangliste { modus, auswahl: auswahl.saturating_sub(1) },
             Taste::Runter => {
@@ -612,6 +634,44 @@ impl App {
         }
     }
 
+    fn einstellungen_taste(
+        &mut self,
+        mut feld: usize,
+        mut vorschau_seit: Option<f64>,
+        t: Taste,
+    ) -> Ansicht {
+        let mut e = self.einstellungen;
+        match t.richtung() {
+            Taste::Hoch => feld = feld.saturating_sub(1),
+            Taste::Runter => feld = (feld + 1).min(2),
+            Taste::Feld(i) => feld = i.min(2),
+            r @ (Taste::Links | Taste::Rechts) => {
+                let mehr = r == Taste::Rechts;
+                match (feld, mehr) {
+                    (0, true) => e.blinken += 1,
+                    (0, false) => e.blinken = e.blinken.saturating_sub(1),
+                    (1, true) => e.blink_ms += Einstellungen::SCHRITT_MS,
+                    (1, false) => e.blink_ms -= Einstellungen::SCHRITT_MS,
+                    _ => {
+                        let i = e.tastenfeld as usize + if mehr { 1 } else { 2 };
+                        e.tastenfeld = Tastenfeld::ALLE[i % 3];
+                    }
+                }
+                e = e.begrenzt();
+                if e != self.einstellungen {
+                    self.einstellungen = e;
+                    let r = self.db.einstellungen_sichern(e);
+                    self.melden(r);
+                }
+                vorschau_seit = Some(self.letzte_zeit);
+            }
+            Taste::Enter => vorschau_seit = Some(self.letzte_zeit),
+            Taste::Menue | Taste::Ziffer(0) => return Ansicht::Start,
+            _ => {}
+        }
+        Ansicht::Einstellungen { feld, vorschau_seit }
+    }
+
     fn exportieren(&mut self, name: &str, inhalt: Result<String, String>) {
         self.meldung = match inhalt.and_then(|i| plattform::datei_sichern(name, &i)) {
             Ok(m) => m.map(|m| (m, false)),
@@ -619,8 +679,10 @@ impl App {
         };
     }
 
-    fn spieler_taste(&mut self, mut l: SpielerListe, t: Taste) -> Ansicht {
+    fn spieler_taste(&mut self, mut l: SpielerListe, taste: Taste) -> Ansicht {
         let anzahl = self.partien_von(&l).len();
+        let t;
+        (l.auswahl, t) = antippen(l.auswahl, taste);
         match t.richtung() {
             Taste::Hoch => l.auswahl = l.auswahl.saturating_sub(1),
             Taste::Runter => l.auswahl = (l.auswahl + 1).min(anzahl.saturating_sub(1)),
@@ -673,6 +735,14 @@ impl App {
     }
 }
 
+/// Ein angetippter Listeneintrag wird gewählt und geöffnet.
+fn antippen(auswahl: usize, t: Taste) -> (usize, Taste) {
+    match t {
+        Taste::Feld(i) => (i, Taste::Enter),
+        t => (auswahl, t),
+    }
+}
+
 pub fn korrigierbar(p: &Partie) -> bool {
     p.status == Status::Beendet && p.vollstaendig() && !p.stoesse.is_empty()
 }
@@ -703,6 +773,7 @@ impl eframe::App for App {
                 .collect();
             (i.time, tasten, i.key_pressed(egui::Key::F11))
         });
+        self.touch |= ctx.input(|i| i.any_touches());
         self.uhr(zeit);
         self.import_abholen();
         if f11 && !cfg!(target_arch = "wasm32") {
@@ -724,7 +795,12 @@ impl eframe::App for App {
             self.taste(t, &ctx);
             ctx.request_repaint();
         }
-        let blinkt = matches!(&self.ansicht, Ansicht::Spiel(s) if s.blinkt(zeit));
+        let seit = match &self.ansicht {
+            Ansicht::Spiel(s) => s.blinkt_seit,
+            Ansicht::Einstellungen { vorschau_seit, .. } => *vorschau_seit,
+            _ => None,
+        };
+        let blinkt = self.einstellungen.blinkt(seit, zeit);
         let pause = if blinkt { 25 } else { 200 };
         ctx.request_repaint_after(std::time::Duration::from_millis(pause));
     }
@@ -752,7 +828,7 @@ mod tests {
                 '/' => Taste::Schraeg,
                 _ => panic!("unbekannte Taste {c}"),
             };
-            a.letzte_zeit += 2.0; // Blinken abwarten
+            a.letzte_zeit += 20.0; // Blinken abwarten
             a.taste(t, ctx);
         }
     }
@@ -865,22 +941,149 @@ mod tests {
         a.letzte_zeit = 10.0;
         a.taste(Taste::Ziffer(4), &c);
         let Ansicht::Spiel(s) = &a.ansicht else { panic!() };
-        let bild: Vec<bool> =
-            (0..200).map(|i| s.stoss_sichtbar(10.001 + f64::from(i) * 0.01)).collect();
-        assert!(bild[0] && bild[199]);
+        let bild: Vec<bool> = (0..300)
+            .map(|i| a.einstellungen.sichtbar(s.blinkt_seit, 10.001 + f64::from(i) * 0.01))
+            .collect();
+        assert!(bild[0] && bild[299]);
         assert_eq!(bild.windows(2).filter(|w| w[0] && !w[1]).count(), 3);
         // Solange es blinkt, zählt keine Ziffer; ein Minus wird schon vorgemerkt.
-        a.letzte_zeit = 11.1;
+        a.letzte_zeit = 12.3;
         a.taste(Taste::Ziffer(5), &c);
         a.taste(Taste::Minus, &c);
         assert_eq!(partie(&a).verlauf(), [4]);
-        a.letzte_zeit = 11.3;
+        a.letzte_zeit = 12.5;
         a.taste(Taste::Ziffer(5), &c);
         assert_eq!(partie(&a).verlauf(), [4, -1]);
         // Zurücknehmen beendet das Blinken, der richtige Wert geht sofort.
         a.taste(Taste::Komma, &c);
         a.taste(Taste::Ziffer(3), &c);
         assert_eq!(partie(&a).verlauf(), [4, 7]);
+    }
+
+    #[test]
+    fn blinken_ist_einstellbar_und_wird_gespeichert() {
+        let (mut a, c) = app();
+        tippen(&mut a, &c, "666"); // Einstellungen, Anzahl 3 -> 5
+        tippen(&mut a, &c, "26"); // Dauer 0,8 -> 1,0 s
+        let soll = Einstellungen { blinken: 5, blink_ms: 1000, ..Default::default() };
+        assert_eq!((a.einstellungen, a.db.einstellungen().unwrap()), (soll, soll));
+        tippen(&mut a, &c, &"4".repeat(20));
+        assert_eq!(a.einstellungen.blink_ms, Einstellungen::MIN_MS);
+        tippen(&mut a, &c, &"6".repeat(20));
+        assert_eq!(a.einstellungen.blink_ms, Einstellungen::MAX_MS);
+        tippen(&mut a, &c, "8666666666");
+        assert_eq!(a.einstellungen.blinken, Einstellungen::MAX_BLINKEN);
+        // Anzahl 0: weder Blinken noch Sperre
+        tippen(&mut a, &c, "44444444444/20");
+        a.taste(Taste::Ziffer(4), &c);
+        a.taste(Taste::Ziffer(3), &c);
+        assert_eq!(partie(&a).verlauf(), [4, 7]);
+    }
+
+    #[test]
+    fn angetippter_stoss_laesst_sich_sofort_aendern() {
+        let (mut a, c) = app();
+        tippen(&mut a, &c, "20123");
+        a.taste(Taste::Feld(9), &c); // noch nicht gespielt
+        assert!(matches!(&a.ansicht, Ansicht::Spiel(s) if s.overlay == Overlay::Kein));
+        a.taste(Taste::Feld(0), &c);
+        tippen(&mut a, &c, "-4,");
+        assert_eq!(partie(&a).verlauf(), [-4, -2, 1]);
+        // Hinter einem Dialog liegt die Tabelle still.
+        tippen(&mut a, &c, "*");
+        a.taste(Taste::Feld(0), &c);
+        assert!(matches!(&a.ansicht, Ansicht::Spiel(s) if s.overlay == Overlay::Menue));
+    }
+
+    #[test]
+    fn tastenfeld_folgt_geraet_und_einstellung() {
+        let (mut a, c) = app();
+        assert!(!a.tastenfeld_sichtbar());
+        a.touch = true;
+        assert!(a.tastenfeld_sichtbar());
+        tippen(&mut a, &c, "622"); // Zeile Tastenfeld
+        tippen(&mut a, &c, "4"); // auto -> aus
+        assert!(!a.tastenfeld_sichtbar());
+        a.touch = false;
+        tippen(&mut a, &c, "4"); // aus -> an
+        assert!(a.tastenfeld_sichtbar());
+    }
+
+    #[test]
+    fn alle_ansichten_zeichnen_in_jedem_format() {
+        use eframe::App as _;
+        for (b, h) in [(390.0, 844.0), (844.0, 390.0), (320.0, 568.0), (1920.0, 1080.0)] {
+            let (mut a, c) = app();
+            crate::ansicht::einrichten(&c);
+            a.einstellungen.tastenfeld = Tastenfeld::An;
+            let mut frame = eframe::Frame::_new_kittest();
+            let schritte = [
+                "", "6", "/3", "2", "0", "98", "e12e", "1-2", "/", "e", "/", "/", "*", "3", "1",
+                "e4", "4", "e", "e",
+            ];
+            for folge in schritte {
+                tippen(&mut a, &c, folge);
+                let mut bild = c.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(b, h),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| a.ui(ui, &mut frame),
+                );
+                bild.textures_delta.clear();
+            }
+            assert!(matches!(a.ansicht, Ansicht::Ergebnis { .. }), "{:?}", a.ansicht);
+        }
+    }
+
+    /// Klickt mit der Maus und zeichnet dafür die nötigen Bilder.
+    fn klicken(a: &mut App, c: &egui::Context, zeit: &mut f64, pos: egui::Pos2) {
+        use eframe::App as _;
+        let knopf = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut frame = eframe::Frame::_new_kittest();
+        for events in
+            [vec![], vec![egui::Event::PointerMoved(pos)], vec![knopf(true)], vec![knopf(false)]]
+        {
+            *zeit += 0.05;
+            let eingabe = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(390.0, 844.0),
+                )),
+                time: Some(*zeit),
+                events,
+                ..Default::default()
+            };
+            let mut bild = c.run_ui(eingabe, |ui| a.ui(ui, &mut frame));
+            bild.textures_delta.clear();
+        }
+    }
+
+    #[test]
+    fn klick_auf_schaltflaechen_und_tastenfeld() {
+        let (mut a, c) = app();
+        crate::ansicht::einrichten(&c);
+        a.einstellungen.tastenfeld = Tastenfeld::An;
+        let mut zeit = 1.0;
+        // Startmenü, zweite Schaltfläche: 50 Stoß
+        klicken(&mut a, &c, &mut zeit, egui::pos2(195.0, 150.0));
+        assert!(
+            matches!(a.ansicht, Ansicht::SpielerWahl { modus: Modus::Stoss50, .. }),
+            "{:?}",
+            a.ansicht
+        );
+        tippen(&mut a, &c, "0");
+        // Mitte des Tastenfelds: 5
+        klicken(&mut a, &c, &mut zeit, egui::pos2(148.0, 634.0));
+        assert_eq!(partie(&a).verlauf(), [5]);
     }
 
     #[test]

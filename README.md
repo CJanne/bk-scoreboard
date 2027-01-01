@@ -19,6 +19,8 @@ und als Browser-Version.
 - [Installation](#installation)
 - [Erste Partie](#erste-partie)
 - [Tastenbelegung](#tastenbelegung)
+- [Telefon und Tablet](#telefon-und-tablet)
+- [Einstellungen](#einstellungen)
 - [Die Zähltafel lesen](#die-zähltafel-lesen)
 - [Stoß korrigieren](#stoß-korrigieren)
 - [2 x 50 Stoß auf zwei Tischen](#2-x-50-stoß-auf-zwei-tischen)
@@ -96,7 +98,7 @@ Während der Partie:
 | `Enter` | Uhr starten/anhalten; nach dem letzten Stoß Ergebnis speichern |
 | `*` oder `Esc` | Menü: vorzeitig werten, Aufgabe, verwerfen, später fortsetzen |
 
-Der eingegebene Stoß blinkt dreimal. Erst danach, nach gut einer Sekunde, wird der nächste angenommen.
+Der eingegebene Stoß blinkt, erst danach wird der nächste angenommen ([einstellbar](#einstellungen)).
 Ein `-` darf schon während des Blinkens gedrückt werden, und `,` nimmt den Stoß jederzeit zurück.
 Gehaltene Tasten zählen nur einmal.
 
@@ -111,6 +113,36 @@ In Menüs, Listen und Auswertungen:
 | `/` oder `Esc` | zurück |
 
 Alle Schaltflächen lassen sich auch mit der Maus bedienen.
+
+## Telefon und Tablet
+
+![Zähltafel, Korrektur und Ergebnis auf dem Telefon](docs/telefon.png)
+
+Die [Online-Version](https://cjanne.github.io/bk-scoreboard/) zeigt auf Touch-Geräten von selbst ein Tastenfeld
+und passt sich an Hoch- und Querformat an.
+
+- Eine Ziffer bucht den Stoß sofort. Solange er blinkt, sind die Ziffern blass und gesperrt.
+- Für einen Minusstoß erst **Minus**, dann die Ziffer antippen.
+- **Zurück** nimmt den letzten Stoß zurück.
+- Zum Korrigieren den Stoß in der Tabelle antippen und den neuen Wert eingeben, danach **Fertig**.
+- Spieler, Partien und Menüpunkte lassen sich direkt antippen.
+
+Unterstützt der Browser es, bleibt der Bildschirm während der Partie an. Die Partien liegen nur in diesem
+Browser. Für einen anderen PC in der Rangliste exportieren und dort importieren.
+
+## Einstellungen
+
+Im Startmenü `6` drücken. Mit `8` / `2` die Zeile wählen, mit `4` / `6` den Wert ändern, mit `Enter` die
+Vorschau abspielen. Änderungen werden sofort gespeichert.
+
+| Einstellung | Bereich | Standard |
+|---|---|---|
+| Stoß blinkt | aus, 1- bis 9-mal | 3-mal |
+| Dauer je Blinken | 0,4 bis 2,0 Sekunden | 0,8 Sekunden |
+| Tastenfeld auf dem Bildschirm | auto, an, aus | auto |
+
+Anzahl mal Dauer ergibt die Zeit, nach der der nächste Stoß angenommen wird, im Standard 2,4 Sekunden. Bei
+„aus“ gibt es keine Wartezeit.
 
 ## Die Zähltafel lesen
 
@@ -287,6 +319,7 @@ trunk build --release     # Ergebnis in dist/, braucht einen Webserver
 | Pfad | Aufgabe |
 |---|---|
 | `src/spiel.rs` | Zählregeln, Prognose, Korrektur; ohne Oberfläche |
+| `src/einstellungen.rs` | Blinken und Eingabesperre |
 | `src/statistik.rs` | Auswertung je Partie und Spieler |
 | `src/speicher/` | SQLite, Browser-Speicher, Export/Import |
 | `src/app.rs` | Ablauf und Tasten |

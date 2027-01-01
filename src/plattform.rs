@@ -16,6 +16,11 @@ mod umsetzung {
 
     use super::Postfach;
 
+    /// Am Desktop entscheidet erst die erste Berührung.
+    pub fn touchgeraet() -> bool {
+        false
+    }
+
     pub fn datenordner() -> Result<PathBuf, String> {
         directories::ProjectDirs::from("", "", "BK-Scoreboard")
             .map(|d| d.data_dir().to_owned())
@@ -61,6 +66,13 @@ mod umsetzung {
 
     fn fenster() -> Result<web_sys::Window, String> {
         web_sys::window().ok_or_else(|| "Kein Fenster".to_owned())
+    }
+
+    pub fn touchgeraet() -> bool {
+        fenster()
+            .ok()
+            .and_then(|w| w.match_media("(pointer: coarse)").ok().flatten())
+            .is_some_and(|m| m.matches())
     }
 
     fn blob_url(inhalt: &str, mime: &str) -> Result<String, String> {

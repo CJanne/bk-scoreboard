@@ -6,6 +6,7 @@ pub mod browser;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sqlite;
 
+use crate::einstellungen::Einstellungen;
 use crate::spiel::Partie;
 
 pub type Ergebnis<T> = Result<T, String>;
@@ -17,6 +18,9 @@ pub trait Speicher {
     /// Löscht und sichert in einem Schritt (beim Zusammenführen darf nichts verloren gehen).
     fn ersetzen(&mut self, loeschen: &[String], sichern: &[Partie]) -> Ergebnis<()>;
 
+    fn einstellungen(&self) -> Ergebnis<Einstellungen>;
+    fn einstellungen_sichern(&mut self, e: Einstellungen) -> Ergebnis<()>;
+
     fn loeschen(&mut self, id: &str) -> Ergebnis<()> {
         self.ersetzen(&[id.to_owned()], &[])
     }
@@ -24,7 +28,7 @@ pub trait Speicher {
 
 /// Nur im Arbeitsspeicher: Notbetrieb, wenn sich die Datenbank nicht öffnen lässt.
 #[derive(Default)]
-pub struct Fluechtig(Vec<Partie>);
+pub struct Fluechtig(Vec<Partie>, Einstellungen);
 
 impl Speicher for Fluechtig {
     fn sichern(&mut self, p: &Partie) -> Ergebnis<()> {
@@ -38,6 +42,15 @@ impl Speicher for Fluechtig {
     fn ersetzen(&mut self, loeschen: &[String], sichern: &[Partie]) -> Ergebnis<()> {
         self.0.retain(|p| !loeschen.contains(&p.id) && !sichern.iter().any(|s| s.id == p.id));
         self.0.extend_from_slice(sichern);
+        Ok(())
+    }
+
+    fn einstellungen(&self) -> Ergebnis<Einstellungen> {
+        Ok(self.1)
+    }
+
+    fn einstellungen_sichern(&mut self, e: Einstellungen) -> Ergebnis<()> {
+        self.1 = e;
         Ok(())
     }
 }
