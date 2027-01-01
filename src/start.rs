@@ -62,6 +62,8 @@ fn oeffnen(fenster: bool, opengl: bool) -> eframe::Result {
             .with_fullscreen(!fenster),
         #[cfg(windows)]
         renderer: if opengl { eframe::Renderer::Glow } else { eframe::Renderer::Wgpu },
+        // Es gibt keine Farbverläufe, die das bräuchten.
+        dithering: false,
         ..Default::default()
     };
     #[cfg(not(windows))]

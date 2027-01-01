@@ -65,6 +65,13 @@ impl Einstellungen {
         seit.is_some_and(|ab| (zeit - ab) * 1000.0 < f64::from(self.sperre_ms()))
     }
 
+    /// Millisekunden bis zum nächsten Hell-Dunkel-Wechsel, `None` nach dem Blinken
+    pub fn bis_wechsel(self, seit: Option<f64>, zeit: f64) -> Option<f64> {
+        let ab = seit.filter(|_| self.blinkt(seit, zeit))?;
+        let halb = f64::from(self.blink_ms) / 2.0;
+        Some(halb - ((zeit - ab) * 1000.0).rem_euclid(halb))
+    }
+
     /// Erst sichtbar, dann dunkel: Der Wert ist sofort lesbar und bleibt am Ende stehen.
     pub fn sichtbar(self, seit: Option<f64>, zeit: f64) -> bool {
         !self.blinkt(seit, zeit)

@@ -63,7 +63,8 @@ impl Waechter {
             ctx.send_viewport_cmd(ViewportCommand::Fullscreen(true));
         }
         // Die Änderung der Auflösung selbst löst kein neues Bild aus.
-        ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        let passt = (bildschirm - fenster).abs().max_elem() <= 2.0;
+        ctx.request_repaint_after(std::time::Duration::from_secs(if passt { 3 } else { 1 }));
     }
 }
 

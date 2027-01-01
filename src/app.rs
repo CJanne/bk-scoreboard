@@ -1,5 +1,6 @@
 //! Ablaufsteuerung: Jede Eingabe (Num-Block oder Mausklick) ist eine `Taste`.
 
+use chrono::Timelike as _;
 use eframe::egui;
 
 use crate::einstellungen::{Einstellungen, Tastenfeld};
@@ -725,6 +726,28 @@ impl App {
         self.neu_laden();
     }
 
+    /// Millisekunden, bis sich das Bild ohne Eingabe ändert. Häufiger zu zeichnen
+    /// belastet Rechner ohne Grafikkarte unnötig.
+    fn bis_aenderung(&self, zeit: f64, sekunde: u32) -> u64 {
+        // Uhrzeit in der Kopfzeile
+        let mut ms = f64::from(60 - sekunde.min(59)) * 1000.0;
+        let seit = match &self.ansicht {
+            Ansicht::Spiel(s) => {
+                if s.laeuft && !s.partie.vollstaendig() {
+                    ms = ms.min((1000 - s.partie.dauer_ms % 1000) as f64);
+                }
+                s.blinkt_seit
+            }
+            Ansicht::Einstellungen { vorschau_seit, .. } => *vorschau_seit,
+            _ => None,
+        };
+        if let Some(wechsel) = self.einstellungen.bis_wechsel(seit, zeit) {
+            ms = ms.min(wechsel);
+        }
+        // Etwas Zugabe, damit das Bild nicht knapp vor der Änderung entsteht
+        ms as u64 + 15
+    }
+
     fn uhr(&mut self, zeit: f64) {
         let dt = (zeit - self.letzte_zeit).max(0.0) * 1000.0;
         self.letzte_zeit = zeit;
@@ -801,13 +824,7 @@ impl eframe::App for App {
             self.taste(t, &ctx);
             ctx.request_repaint();
         }
-        let seit = match &self.ansicht {
-            Ansicht::Spiel(s) => s.blinkt_seit,
-            Ansicht::Einstellungen { vorschau_seit, .. } => *vorschau_seit,
-            _ => None,
-        };
-        let blinkt = self.einstellungen.blinkt(seit, zeit);
-        let pause = if blinkt { 25 } else { 200 };
+        let pause = self.bis_aenderung(zeit, chrono::Local::now().second());
         ctx.request_repaint_after(std::time::Duration::from_millis(pause));
     }
 }
@@ -1090,6 +1107,23 @@ mod tests {
         // Mitte des Tastenfelds: 5
         klicken(&mut a, &c, &mut zeit, egui::pos2(148.0, 634.0));
         assert_eq!(partie(&a).verlauf(), [5]);
+    }
+
+    #[test]
+    fn gezeichnet_wird_nur_bei_aenderungen() {
+        let (mut a, c) = app();
+        assert_eq!(a.bis_aenderung(5.0, 20), 40_015);
+        tippen(&mut a, &c, "203");
+        // 10 Sekunden nach einem Stoß: 3-mal blinken und jede Sekunde die Uhr
+        let (mut zeit, mut bilder) = (a.letzte_zeit, 0);
+        let ende = zeit + 10.0;
+        while zeit < ende {
+            a.uhr(zeit);
+            bilder += 1;
+            zeit += a.bis_aenderung(zeit, 0) as f64 / 1000.0;
+        }
+        assert!((12..=18).contains(&bilder), "{bilder} Bilder");
+        assert!(!a.einstellungen.blinkt(Some(ende - 10.0), zeit));
     }
 
     #[test]
