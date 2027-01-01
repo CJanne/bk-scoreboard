@@ -39,6 +39,28 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
         shell: bash
       - run: cargo build --release --locked
+      - name: Programm starten
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Start-Process target/release/bk-scoreboard.exe -ArgumentList --fenster
+          Start-Sleep 20
+          $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $bild = [System.Drawing.Bitmap]::new($b.Width, $b.Height)
+          [System.Drawing.Graphics]::FromImage($bild).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bild.Save("$PWD/start.png")
+          $log = Get-Content "$env:APPDATA/BK-Scoreboard/data/start.log"
+          $log
+          $laeuft = Get-Process bk-scoreboard -ErrorAction SilentlyContinue
+          if (-not $laeuft) { throw "Programm läuft nicht" }
+          $laeuft | Stop-Process
+          if (-not ($log -match "Anzeige bereit") -or ($log -match "Fehler|Absturz")) { throw "Start fehlgeschlagen" }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: bild-windows
+          path: start.png
       - shell: pwsh
         run: |
           New-Item -ItemType Directory paket | Out-Null

@@ -7,37 +7,15 @@ mod einstellungen;
 mod plattform;
 mod speicher;
 mod spiel;
+#[cfg(not(target_arch = "wasm32"))]
+mod start;
 mod statistik;
+#[cfg(not(target_arch = "wasm32"))]
+mod vollbild;
 
 #[cfg(not(target_arch = "wasm32"))]
-fn main() -> eframe::Result {
-    use eframe::egui;
-
-    let fenster = std::env::args().any(|a| a == "--fenster");
-    let optionen = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("BK-Scoreboard")
-            .with_app_id("bk-scoreboard")
-            .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([640.0, 480.0])
-            .with_icon(egui::IconData::default())
-            .with_fullscreen(!fenster),
-        ..Default::default()
-    };
-    let (db, fehler): (Box<dyn speicher::Speicher>, _) = match plattform::datenordner()
-        .and_then(|o| speicher::sqlite::Sqlite::oeffnen(&o.join("bk-scoreboard.sqlite")))
-    {
-        Ok(db) => (Box::new(db), None),
-        Err(e) => (Box::<speicher::Fluechtig>::default(), Some(e)),
-    };
-    eframe::run_native(
-        "BK-Scoreboard",
-        optionen,
-        Box::new(|cc| {
-            ansicht::einrichten(&cc.egui_ctx);
-            Ok(Box::new(app::App::neu(db, fehler, !fenster)))
-        }),
-    )
+fn main() -> std::process::ExitCode {
+    start::starten()
 }
 
 #[cfg(target_arch = "wasm32")]

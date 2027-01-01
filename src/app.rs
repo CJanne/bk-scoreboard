@@ -145,6 +145,8 @@ pub struct App {
     pub db_fehler: Option<String>,
     postfach: Postfach,
     vollbild: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    waechter: crate::vollbild::Waechter,
     touch: bool,
     letzte_zeit: f64,
     rest_ms: f64,
@@ -167,6 +169,8 @@ impl App {
             db_fehler,
             postfach: Postfach::default(),
             vollbild,
+            #[cfg(not(target_arch = "wasm32"))]
+            waechter: Default::default(),
             touch: plattform::touchgeraet(),
             letzte_zeit: 0.0,
             rest_ms: 0.0,
@@ -780,6 +784,8 @@ impl eframe::App for App {
             self.vollbild = !self.vollbild;
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.vollbild));
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.waechter.nachziehen(&ctx, self.vollbild);
         // egui kann ein Bild verwerfen und neu aufbauen; Eingaben zählen nur beim ersten Durchlauf.
         let tasten = if ctx.current_pass_index() == 0 { tasten } else { Vec::new() };
         for t in tasten {

@@ -60,6 +60,9 @@ Die Programme sind nicht kostenpflichtig signiert. Windows und macOS warnen desh
 
 **Windows:** ZIP entpacken und `bk-scoreboard.exe` starten. Erscheint die SmartScreen-Warnung,
 „Weitere Informationen“ und dann „Trotzdem ausführen“ wählen.
+Das Programm zeichnet mit DirectX 12 und weicht, falls das nicht geht, auf OpenGL aus. Startet es nicht, steht
+der Grund in `%APPDATA%\BK-Scoreboard\data\start.log`. Mit `bk-scoreboard.exe --opengl` lässt sich OpenGL
+erzwingen.
 
 **macOS:** ZIP entpacken, `BK-Scoreboard.app` nach „Programme“ ziehen und öffnen. Nach der Warnung unter
 Systemeinstellungen > Datenschutz & Sicherheit „Dennoch öffnen“ wählen. Das ist nur einmal nötig.
