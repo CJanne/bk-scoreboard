@@ -1,0 +1,181 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  TRUNK_VERSION: v0.21.14
+
+jobs:
+  pruefen:
+    name: Tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal -c clippy -c rustfmt && rustup default stable
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+      - name: Tag und Version in Cargo.toml vergleichen
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: test "$GITHUB_REF_NAME" = "v$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    env:
+      # Laufzeitbibliothek einbinden, damit kein Visual-C++-Paket nötig ist
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+        shell: bash
+      - run: cargo build --release --locked
+      - shell: pwsh
+        run: |
+          New-Item -ItemType Directory paket | Out-Null
+          Copy-Item target/release/bk-scoreboard.exe, README.md, LICENSE, assets/OFL.txt paket
+          Compress-Archive paket/* bk-scoreboard-windows-x86_64.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: paket-windows
+          path: bk-scoreboard-windows-x86_64.zip
+          if-no-files-found: error
+
+  macos:
+    name: macOS
+    runs-on: macos-latest
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          rustup toolchain install stable --profile minimal -t aarch64-apple-darwin -t x86_64-apple-darwin
+          rustup default stable
+      - run: cargo build --release --locked --target aarch64-apple-darwin --target x86_64-apple-darwin
+      - name: App-Paket erstellen
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          app=paket/BK-Scoreboard.app/Contents
+          mkdir -p "$app/MacOS" "$app/Resources"
+          lipo -create -output "$app/MacOS/bk-scoreboard" \
+            target/aarch64-apple-darwin/release/bk-scoreboard \
+            target/x86_64-apple-darwin/release/bk-scoreboard
+          cp LICENSE assets/OFL.txt "$app/Resources"
+          cat > "$app/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+          <key>CFBundleName</key><string>BK-Scoreboard</string>
+          <key>CFBundleIdentifier</key><string>io.github.cjanne.bk-scoreboard</string>
+          <key>CFBundleExecutable</key><string>bk-scoreboard</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          <key>CFBundleShortVersionString</key><string>$version</string>
+          <key>CFBundleVersion</key><string>$version</string>
+          <key>CFBundleDevelopmentRegion</key><string>de</string>
+          <key>LSMinimumSystemVersion</key><string>$MACOSX_DEPLOYMENT_TARGET</string>
+          <key>NSHighResolutionCapable</key><true/>
+          </dict></plist>
+          EOF
+          plutil -lint "$app/Info.plist"
+          codesign --force --deep --sign - paket/BK-Scoreboard.app
+          codesign --verify --strict paket/BK-Scoreboard.app
+          lipo -info "$app/MacOS/bk-scoreboard"
+          ditto -c -k --keepParent paket/BK-Scoreboard.app bk-scoreboard-macos-universal.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: paket-macos
+          path: bk-scoreboard-macos-universal.zip
+          if-no-files-found: error
+
+  linux:
+    name: Linux
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo build --release --locked
+      - run: |
+          mkdir -p paket/bk-scoreboard
+          cp target/release/bk-scoreboard README.md LICENSE assets/OFL.txt paket/bk-scoreboard
+          tar -czf bk-scoreboard-linux-x86_64.tar.gz -C paket bk-scoreboard
+      - uses: actions/upload-artifact@v7
+        with:
+          name: paket-linux
+          path: bk-scoreboard-linux-x86_64.tar.gz
+          if-no-files-found: error
+
+  web:
+    name: WebAssembly
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          rustup toolchain install stable --profile minimal -t wasm32-unknown-unknown
+          rustup default stable
+      - name: trunk installieren
+        run: |
+          datei=trunk-x86_64-unknown-linux-gnu.tar.gz
+          url=https://github.com/trunk-rs/trunk/releases/download/$TRUNK_VERSION/$datei
+          cd "$RUNNER_TEMP"
+          curl -sSLf -O "$url" -O "$url.sha256"
+          echo "$(cut -d' ' -f1 "$datei.sha256")  $datei" | sha256sum -c -
+          mkdir -p bin && tar -xzf "$datei" -C bin
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - run: trunk build --release --locked
+      - run: |
+          cp LICENSE assets/OFL.txt dist/
+          cd dist && zip -r ../bk-scoreboard-web.zip .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: paket-web
+          path: bk-scoreboard-web.zip
+          if-no-files-found: error
+      - uses: actions/upload-pages-artifact@v5
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          path: dist
+
+  webseite:
+    name: Webseite
+    needs: [pruefen, web]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    concurrency: webseite
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5
+
+  release:
+    name: Release
+    needs: [pruefen, windows, macos, linux, web]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: paket-*
+          merge-multiple: true
+          path: pakete
+      - run: cd pakete && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" pakete/* --repo "$GITHUB_REPOSITORY"
+          --verify-tag --title "BK-Scoreboard $GITHUB_REF_NAME" --generate-notes

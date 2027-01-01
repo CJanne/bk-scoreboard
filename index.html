@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BK-Scoreboard</title>
+<link data-trunk rel="rust" data-bin="bk-scoreboard">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#0d3529}
+canvas{position:absolute;inset:0;width:100%;height:100%;outline:none}
+</style>
+</head>
+<body>
+<canvas id="tafel" tabindex="0"></canvas>
+<script>
+// Browser erlauben Vollbild erst nach einer Eingabe; nur einmal, damit Esc respektiert wird.
+const vollbild = () => document.documentElement.requestFullscreen?.().catch(() => {});
+addEventListener("keydown", vollbild, { once: true });
+addEventListener("pointerdown", vollbild, { once: true });
+// "/" öffnet in Firefox sonst die Schnellsuche.
+addEventListener("keydown", e => {
+  if (e.key === "/" && e.target.tagName !== "INPUT") e.preventDefault();
+}, true);
+</script>
+</body>
+</html>
