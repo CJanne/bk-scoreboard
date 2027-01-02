@@ -78,6 +78,7 @@ tar -xzf bk-scoreboard-linux-x86_64.tar.gz
 erst nach dem ersten Tastendruck oder Klick.
 
 Das Programm startet im Vollbild. `F11` schaltet um, mit `--fenster` als Startparameter beginnt es im Fenster.
+Der Mauszeiger verschwindet, wenn die Maus 3 Sekunden ruht.
 
 ## Erste Partie
 

@@ -153,6 +153,7 @@ pub struct App {
     letzte_zeit: f64,
     /// Seit wann das Startmenü zu sehen ist
     start_seit: Option<f64>,
+    maus: crate::maus::Maus,
     /// Beim nächsten Bild abzuspielen
     ton: Ton,
     /// Welcher Stoß im Startmenü gezeigt wird
@@ -182,6 +183,7 @@ impl App {
             touch: plattform::touchgeraet(),
             letzte_zeit: 0.0,
             start_seit: None,
+            maus: Default::default(),
             ton: Ton::Aus,
             szene: 0,
             rest_ms: 0.0,
@@ -847,6 +849,7 @@ impl eframe::App for App {
             (i.time, tasten, i.key_pressed(egui::Key::F11))
         });
         self.touch |= ctx.input(|i| i.any_touches());
+        self.maus.beobachten(&ctx);
         self.uhr(zeit);
         self.import_abholen();
         if !matches!(self.ansicht, Ansicht::Start) {
@@ -880,6 +883,7 @@ impl eframe::App for App {
             let r = plattform::abspielen(wav);
             self.melden(r);
         }
+        self.maus.zeiger_setzen(&ctx);
         let pause = self.bis_aenderung(zeit, chrono::Local::now().second());
         ctx.request_repaint_after(std::time::Duration::from_millis(pause));
     }

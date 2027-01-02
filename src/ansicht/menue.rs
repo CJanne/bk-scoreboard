@@ -116,7 +116,7 @@ pub fn spielerwahl(
         let o = pos2(platz.left() + b * (i % 3) as f32, platz.top() + h * (2 - i / 3) as f32);
         let z = Rect::from_min_size(o, vec2(b, h)).shrink(u);
         let antwort = ui.interact(z, ui.scope_id().with(("spieler", i)), egui::Sense::click());
-        p.rect_filled(z, rund(p), if antwort.hovered() { GELB } else { FELD });
+        p.rect_filled(z, rund(p), if crate::maus::darueber(&antwort) { GELB } else { FELD });
         let w = z.width() * 0.9;
         let (c, m) = (z.center(), Align2::CENTER_CENTER);
         let k = z.min + vec2(u * 1.8, u * 1.0);

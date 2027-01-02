@@ -5,6 +5,7 @@ mod app;
 mod bericht;
 mod einstellungen;
 mod kegelspiel;
+mod maus;
 mod plattform;
 mod speicher;
 mod spiel;

@@ -184,7 +184,7 @@ pub fn knopf(
     let p = ui.painter();
     let u = einheit(p);
     let antwort = ui.interact(r, ui.scope_id().with(("knopf", taste.0, text)), Sense::click());
-    let hell = aktiv && antwort.hovered();
+    let hell = aktiv && crate::maus::darueber(&antwort);
     p.rect_filled(
         r,
         rund(p),
