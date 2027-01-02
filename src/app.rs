@@ -8,6 +8,7 @@ use crate::plattform::{self, Postfach};
 use crate::speicher::{Speicher, austausch};
 use crate::spiel::{Modus, Partie, Status, Teil, Uebertrag};
 use crate::statistik::{self, SpielerStatistik};
+use crate::ton::Ton;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Taste {
@@ -152,6 +153,8 @@ pub struct App {
     letzte_zeit: f64,
     /// Seit wann das Startmenü zu sehen ist
     start_seit: Option<f64>,
+    /// Beim nächsten Bild abzuspielen
+    ton: Ton,
     /// Welcher Stoß im Startmenü gezeigt wird
     pub szene: usize,
     rest_ms: f64,
@@ -179,6 +182,7 @@ impl App {
             touch: plattform::touchgeraet(),
             letzte_zeit: 0.0,
             start_seit: None,
+            ton: Ton::Aus,
             szene: 0,
             rest_ms: 0.0,
         };
@@ -426,6 +430,10 @@ impl App {
                         s.blinkt_seit = Some(self.letzte_zeit);
                         s.laeuft = !s.partie.vollstaendig();
                         s.minus = false;
+                        let p = &s.partie;
+                        if p.modus == Modus::Stoss100 && p.gespielt() == p.modus.halbzeit() {
+                            self.ton = self.einstellungen.halbzeit_ton;
+                        }
                         let r = self.db.sichern(&s.partie);
                         self.melden(r);
                     }
@@ -655,8 +663,8 @@ impl App {
         let vorher = feld;
         match t.richtung() {
             Taste::Hoch => feld = feld.saturating_sub(1),
-            Taste::Runter => feld = (feld + 1).min(3),
-            Taste::Feld(i) => feld = i.min(3),
+            Taste::Runter => feld = (feld + 1).min(4),
+            Taste::Feld(i) => feld = i.min(4),
             r @ (Taste::Links | Taste::Rechts) => {
                 let mehr = r == Taste::Rechts;
                 match (feld, mehr) {
@@ -665,6 +673,10 @@ impl App {
                     (1, true) => e.blink_ms += Einstellungen::SCHRITT_MS,
                     (1, false) => e.blink_ms -= Einstellungen::SCHRITT_MS,
                     (3, _) => e.animation_stellen(mehr),
+                    (4, _) => {
+                        e.halbzeit_ton = e.halbzeit_ton.weiter(mehr);
+                        self.ton = e.halbzeit_ton;
+                    }
                     _ => {
                         let i = e.tastenfeld as usize + if mehr { 1 } else { 2 };
                         e.tastenfeld = Tastenfeld::ALLE[i % 3];
@@ -680,8 +692,10 @@ impl App {
             }
             Taste::Enter => {
                 vorschau_seit = Some(self.letzte_zeit);
-                if feld == 3 {
-                    self.andere_szene(0); // der Reihe nach
+                match feld {
+                    3 => self.andere_szene(0), // der Reihe nach
+                    4 => self.ton = e.halbzeit_ton,
+                    _ => {}
                 }
             }
             Taste::Menue | Taste::Ziffer(0) => return Ansicht::Start,
@@ -861,6 +875,10 @@ impl eframe::App for App {
         for t in crate::ansicht::zeichnen(self, ui) {
             self.taste(t, &ctx);
             ctx.request_repaint();
+        }
+        if let Some(wav) = std::mem::replace(&mut self.ton, Ton::Aus).wav() {
+            let r = plattform::abspielen(wav);
+            self.melden(r);
         }
         let pause = self.bis_aenderung(zeit, chrono::Local::now().second());
         ctx.request_repaint_after(std::time::Duration::from_millis(pause));
@@ -1183,6 +1201,42 @@ mod tests {
             a.andere_szene(zufall);
             assert!(a.szene != vorher && a.szene < crate::kegelspiel::SZENEN.len());
         }
+    }
+
+    #[test]
+    fn halbzeitton_nur_bei_100_stoss_und_abschaltbar() {
+        // Liefert die Stoßnummern, bei denen ein Ton angefordert wurde.
+        let spielen = |ton: Ton, auswahl: &str, anzahl: usize| {
+            let (mut a, c) = app();
+            a.einstellungen.halbzeit_ton = ton;
+            tippen(&mut a, &c, auswahl);
+            let mut bei = Vec::new();
+            for n in 1..=anzahl {
+                tippen(&mut a, &c, "1");
+                if std::mem::replace(&mut a.ton, Ton::Aus) != Ton::Aus {
+                    bei.push(n);
+                }
+            }
+            assert_eq!(partie(&a).stoesse.len(), anzahl);
+            bei
+        };
+        assert_eq!(spielen(Ton::Gong, "10", 100), [50]);
+        assert!(spielen(Ton::Aus, "10", 60).is_empty());
+        assert!(spielen(Ton::Gong, "20", 50).is_empty());
+        assert!(spielen(Ton::Gong, "310", 50).is_empty()); // 2 x 50, Tisch 1
+    }
+
+    #[test]
+    fn halbzeitton_einstellen_und_testen() {
+        let (mut a, c) = app();
+        tippen(&mut a, &c, "62222e");
+        assert_eq!(a.ton, Ton::Gong);
+        tippen(&mut a, &c, "6");
+        assert_eq!((a.einstellungen.halbzeit_ton, a.ton), (Ton::Glocke, Ton::Glocke));
+        tippen(&mut a, &c, "44");
+        assert_eq!((a.einstellungen.halbzeit_ton, a.ton), (Ton::Aus, Ton::Aus));
+        tippen(&mut a, &c, "4");
+        assert_eq!(a.einstellungen.halbzeit_ton, Ton::Hupe);
     }
 
     #[test]

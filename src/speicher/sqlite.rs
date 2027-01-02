@@ -5,6 +5,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use super::{Ergebnis, Speicher};
 use crate::einstellungen::{Einstellungen, Tastenfeld};
 use crate::spiel::{Modus, Partie, Status, Stoss, Teil, Uebertrag};
+use crate::ton::Ton;
 
 const SCHEMA: &str = "
 CREATE TABLE spieler (
@@ -149,6 +150,10 @@ impl Speicher for Sqlite {
                 .copied()
                 .unwrap_or_default(),
             animation_s: wert("animation_s", e.animation_s)?,
+            halbzeit_ton: Ton::ALLE
+                .get(wert("halbzeit_ton", e.halbzeit_ton as u32)? as usize)
+                .copied()
+                .unwrap_or_default(),
         })
     }
 
@@ -159,6 +164,7 @@ impl Speicher for Sqlite {
             ("blink_ms", e.blink_ms),
             ("tastenfeld", e.tastenfeld as u32),
             ("animation_s", e.animation_s),
+            ("halbzeit_ton", e.halbzeit_ton as u32),
         ] {
             tx.execute("INSERT OR REPLACE INTO einstellung VALUES (?1, ?2)", params![name, wert])
                 .map_err(text)?;
@@ -307,6 +313,7 @@ mod tests {
             blink_ms: 1200,
             tastenfeld: Tastenfeld::Aus,
             animation_s: 30,
+            halbzeit_ton: Ton::Glocke,
         };
         {
             let mut db = Sqlite::oeffnen(&pfad).unwrap();

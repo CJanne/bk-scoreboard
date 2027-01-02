@@ -272,9 +272,10 @@ pub fn einstellungen(
         ("Dauer je Blinken", sekunden(e.blink_ms)),
         ("Tastenfeld auf dem Bildschirm", e.tastenfeld.name().to_owned()),
         ("Animation im Startmenü", animation),
+        ("Ton zur Halbzeit", e.halbzeit_ton.name().to_owned()),
     ];
     for (i, (name, wert)) in zeilen.iter().enumerate() {
-        let z = zeile(links.translate(vec2(0.0, u * 3.0)), i, u * 12.0, u * 2.0);
+        let z = zeile(links.translate(vec2(0.0, u * 3.0)), i, u * 10.5, u * 1.5);
         p.rect_filled(z, rund(p), FELD);
         if ui.interact(z, ui.scope_id().with(("einstellung", i)), egui::Sense::click()).clicked() {
             aus.push(Taste::Feld(i));
@@ -290,10 +291,11 @@ pub fn einstellungen(
     let text = match (feld, e.blinken) {
         (2, _) => "auto: erscheint auf Telefonen und Tablets von selbst".to_owned(),
         (3, _) => "Läuft einmal, wenn im Startmenü so lange nichts geschieht".to_owned(),
+        (4, _) => "Nach Stoß 50, nur in der Disziplin 100 Stoß".to_owned(),
         (_, 0) => "Der nächste Stoß kann sofort eingegeben werden.".to_owned(),
         _ => format!("Nächster Stoß möglich nach {}", sekunden(e.sperre_ms())),
     };
-    let o = pos2(links.left(), links.top() + u * 62.0);
+    let o = pos2(links.left(), links.top() + u * 65.5);
     schrift(p, o, Align2::LEFT_CENTER, &text, u * 4.4, links.width(), KREIDE, false);
 
     let bild = if hoch {
@@ -306,6 +308,10 @@ pub fn einstellungen(
     if feld == 3 {
         let seit = vorschau_seit.map(|ab| ui.input(|i| i.time) - ab);
         kegelbild::zeichnen(p, bild, szene, seit);
+        return;
+    }
+    if feld == 4 {
+        super::feld(p, bild, "50", "Stoß-Anzahl", TINTE);
         return;
     }
     let ziffer = if e.sichtbar(vorschau_seit, ui.input(|i| i.time)) { "4" } else { "" };

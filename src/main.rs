@@ -11,6 +11,7 @@ mod spiel;
 #[cfg(not(target_arch = "wasm32"))]
 mod start;
 mod statistik;
+mod ton;
 #[cfg(not(target_arch = "wasm32"))]
 mod vollbild;
 

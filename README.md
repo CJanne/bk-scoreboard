@@ -144,6 +144,7 @@ Vorschau abspielen. Änderungen werden sofort gespeichert.
 | Dauer je Blinken | 0,4 bis 2,0 Sekunden | 0,8 Sekunden |
 | Tastenfeld auf dem Bildschirm | auto, an, aus | auto |
 | Animation im Startmenü | aus, nach 5, 10, 20, 30 oder 60 Sekunden | nach 10 Sekunden |
+| Ton zur Halbzeit | aus, Gong, Glocke, Dreiklang, Ding-Dong, Fanfare, Pfiff, Hupe | Gong |
 
 Anzahl mal Dauer ergibt die Zeit, nach der der nächste Stoß angenommen wird, im Standard 2,4 Sekunden. Bei
 „aus“ gibt es keine Wartezeit.
@@ -151,6 +152,9 @@ Anzahl mal Dauer ergibt die Zeit, nach der der nächste Stoß angenommen wird, i
 Die Animation zeigt im Kegelbild des Startmenüs einen von acht zufällig gewählten Stößen, zum Beispiel einen
 Langball oder Eckball. Sie läuft einmal je Besuch des Startmenüs. Im Hochformat gibt es kein Kegelbild und
 damit keine Animation.
+
+Der Ton zur Halbzeit erklingt nach Stoß 50, nur in der Disziplin 100 Stoß. `Enter` spielt ihn in den
+Einstellungen zur Probe ab. Unter Linux wird dafür `pw-play`, `paplay` oder `aplay` gebraucht.
 
 ## Die Zähltafel lesen
 

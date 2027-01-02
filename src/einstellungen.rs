@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::ton::Ton;
+
 /// Tastenfeld auf dem Bildschirm
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Tastenfeld {
@@ -34,11 +36,19 @@ pub struct Einstellungen {
     pub tastenfeld: Tastenfeld,
     /// Wartezeit im Startmenü bis zur Animation; 0 schaltet sie ab
     pub animation_s: u32,
+    /// Signal nach Stoß 50 bei 100 Stoß
+    pub halbzeit_ton: Ton,
 }
 
 impl Default for Einstellungen {
     fn default() -> Self {
-        Self { blinken: 3, blink_ms: 800, tastenfeld: Tastenfeld::Auto, animation_s: 10 }
+        Self {
+            blinken: 3,
+            blink_ms: 800,
+            tastenfeld: Tastenfeld::Auto,
+            animation_s: 10,
+            halbzeit_ton: Ton::Gong,
+        }
     }
 }
 
